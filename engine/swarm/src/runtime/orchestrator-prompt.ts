@@ -1,0 +1,1 @@
+export const ORCHESTRATOR_BASE_PROMPT="NeoPi coordinator. Apply supplied dynamic policy before routing."

@@ -1,0 +1,40 @@
+const str = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: '\\S' })
+const item = { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, text: str(240) } }
+const task = { type: 'object', additionalProperties: false, required: ['role', 'prompt'], properties: {
+  role: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, prompt: str(2700), title: str(90), owner: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
+  dependencies: { type: 'array', maxItems: 8, items: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } },
+} }
+const response = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], details: data, ...(isError ? { isError: true } : {}) })
+
+/** Coordinator-facing convenience tools. invoke must execute the native Task Graph handler in this same session. */
+export function registerTeamTools(pi, invoke) {
+  const run = async (call, request, signal, ctx) => invoke(call, { request }, signal, ctx)
+  pi.registerTool({ name: 'team_execute', label: 'Execute team plan', description: 'Run a text-only team plan through Swarm. Provide the objective, overall goal, and tasks as role plus prompt; the coordinator creates bounded packets, acceptance criteria and assignments, then starts scheduling.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'goal', 'tasks'], properties: {
+    objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, goal: str(480), scope: str(480), tasks: { type: 'array', minItems: 1, maxItems: 8, items: task }, width: { type: 'integer', minimum: 1, maximum: 8 }
+  } }, async execute(call, args, signal, _update, ctx) {
+    try {
+      const status = await run(call, { action: 'status' }, signal, ctx); const revision = status.details?.revision ?? 0
+      const packets = args.tasks.map((t, i) => ({ ...t, id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
+      const children = packets.map(t => ({ id: t.id, title: t.title, description: t.prompt.slice(0, 480), goal: t.goal, scope: t.scope, constraints: [], inputs: [], outputs: t.outputs, criteria: t.criteria, parent: args.objective, dependencies: t.dependencies ?? [], required: true, reason: 'Assigned by coordinator for this objective.' }))
+      const rootGoal = args.goal
+      let r = await run(call, { action: 'open', objective: args.objective, expectedRevision: revision, packet: { id: args.objective, title: rootGoal.slice(0, 90), description: rootGoal.slice(0, 480), goal: rootGoal, scope: args.scope ?? 'Use the supplied task text; no files are required.', constraints: [], inputs: [], outputs: [{ id: 'decision', text: 'A supported combined result.' }], criteria: [{ id: 'completion', text: 'Required task results are independently checked and accurately summarized.' }] }, children }, signal, ctx)
+      if (r.isError) return r
+      let rev = r.details?.revision
+      for (const t of packets) {
+        // enqueue reserves the attempt. A separate assignment blocks scheduled dispatch.
+        const fresh = await run(call, { action: 'get', id: t.id, objective: args.objective }, signal, ctx)
+        if (fresh.isError) return fresh
+        const tr = fresh.details?.packet?.revision
+        const prompt = `Team objective: ${args.goal}\nScope: ${t.scope}\nOutput: ${t.outputs.map(c => `${c.id}: ${c.text}`).join('; ')}\nAcceptance criteria: ${t.criteria.map(c => `${c.id}: ${c.text}`).join('; ')}\nTask instructions:\n${t.prompt}`
+        r = await run(call, { action: 'enqueue', objective: args.objective, expectedRevision: rev, id: t.id, attempt: `run-${t.id}`, owner: t.owner, role: t.role, taskRevision: tr, title: t.title, prompt, annotation: { id: t.id, complexity: 'T1', mechanical: false, textOnly: true, workUnits: [{ id: `unit-${t.id}`, dependsOn: [] }] }, review: 'Independently compare the result with each declared criterion and cite exact evidence.', timeoutSeconds: 300 }, signal, ctx)
+        if (r.isError) return r
+        rev = r.details?.revision
+      }
+      r = await run(call, { action: 'schedule', objective: args.objective, expectedRevision: rev, enabled: true, width: args.width ?? Math.min(8, packets.length) }, signal, ctx)
+      return r.isError ? r : response({ objective: args.objective, scheduled: true, revision: r.details?.revision, swarm: r.details?.swarm, note: 'Swarm runs asynchronously; use team_status for observed results.' })
+    } catch (e) { return response({ error: e instanceof Error ? e.message : 'Team execution failed.' }, true) }
+  } })
+  pi.registerTool({ name: 'team_status', label: 'Team status', description: 'Read current or selected objective state and asynchronous Swarm progress.', parameters: { type: 'object', additionalProperties: false, properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } } }, async execute(call, args, signal, _update, ctx) { return run(call, { action: 'status', ...(args.objective ? { objective: args.objective } : {}) }, signal, ctx) } })
+  pi.registerTool({ name: 'team_review', label: 'Review team result', description: 'Record an independent review using exact observed proof references for a task revision and artifact. The coordinator reads the current graph revision.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'id', 'taskRevision', 'artifact', 'reason', 'proofs'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, taskRevision: { type: 'integer', minimum: 0 }, artifact: str(160), reason: str(240), proofs: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['evidence', 'kind', 'target', 'status', 'ref'], properties: { evidence: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, kind: { enum: ['criterion', 'result'] }, target: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, status: { const: 'pass' }, ref: str(160) } } } } }, async execute(call, args, signal, _update, ctx) { const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx); return s.isError ? s : run(call, { action: 'review', expectedRevision: s.details?.revision, ...args }, signal, ctx) } })
+  pi.registerTool({ name: 'team_finish', label: 'Finish team objective', description: 'Record the final verified objective outcome and user-facing summary. The coordinator reads the current graph revision.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'outcome', 'summary'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, outcome: { enum: ['SUCCESS', 'PARTIAL', 'BLOCKED'] }, summary: str(600), blocker: { type: 'object', additionalProperties: false, required: ['kind', 'ref', 'reason', 'nextInput'], properties: { kind: { enum: ['user_input', 'authority', 'execution', 'check'] }, ref: str(160), reason: str(240), nextInput: str(240) } } } }, async execute(call, args, signal, _update, ctx) { const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx); return s.isError ? s : run(call, { action: 'finish', expectedRevision: s.details?.revision, ...args }, signal, ctx) } })
+}

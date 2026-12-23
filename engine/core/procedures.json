@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "schemaVersion": 1,
+  "description": "Procedure descriptors are supplied for each invocation. A step selects a role, input source and JSON output schema. No business scenario is built in."
+}

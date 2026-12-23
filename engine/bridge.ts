@@ -1,0 +1,89 @@
+import {contract,instruction} from './runtime/verification.mjs'
+import {reviewer} from './runtime/reviewer.mjs'
+import {readJournal} from './swarm/src/task-graph/journal.ts'
+import {join} from 'node:path'
+import {readFileSync} from 'node:fs'
+import {registerStudio,instructions} from './runtime/studio.mjs'
+import {roleInstructions} from './runtime/legacy-roles.mjs'
+import {legacyRoleAccess} from './runtime/legacy-roles.mjs'
+import {installMemory} from './runtime/memory-engine.mjs'
+import {profileInstructions,profileRoot} from './profile.mjs'
+import {memoryBinding} from './memory-binding.mjs'
+import {assertOutboundAllowed,coordinatorInstructions} from './outbound.mjs'
+import {registerCapabilities,createConnectorEngine,registerConnectorTools} from './capabilities.mjs'
+import {selectScopes} from './core/resolve.mjs'
+import {authorize} from './core/runtime.mjs'
+import {existsSync} from 'node:fs'
+
+export default function neoPiBridge(pi:any){
+  const agentDir=process.env.PI_CODING_AGENT_DIR!
+  const role=process.env.PI_SUBAGENT_AGENT||'coordinator'
+  if(!/^[a-z][a-z0-9-]*$/.test(role))throw Error('Invalid Studio role')
+  const lead=role==='coordinator'
+  if(lead)registerStudio(pi,agentDir)
+  const coordinatorTools=['neopi_capability_lens','neopi_capability_preflight','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
+  let connectorTools:string[]=[]
+  if(lead)pi.on('session_start',()=>{
+    pi.setActiveTools(pi.getActiveTools().filter((name:string)=>coordinatorTools.includes(name)||connectorTools.includes(name)))
+  })
+  if(lead && process.env.NEOPI_SMOKE==='1')pi.on('session_start',()=>{
+    process.stderr.write('NEOPI_ACTIVE '+JSON.stringify(pi.getActiveTools())+'\n')
+  })
+  const leadText=coordinatorInstructions
+  const body=lead?leadText:role.startsWith('user-')?instructions(agentDir,role):role.startsWith('legacy-')?roleInstructions(agentDir,role):
+    readFileSync(join(agentDir,'agents',role+'.md'),'utf8').match(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)?.[1]?.trim()
+  if(!body)throw Error('Missing role binding')
+  const personal=profileInstructions(profileRoot(),role).trim()
+  let legacyTools:string[]=[]
+  if(role.startsWith('legacy-')){
+    const file=join(agentDir,'policy','capabilities','roles',role+'.json')
+    if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));legacyTools=Array.isArray(contract.tools)?contract.tools:[]}
+  }
+  if(role==='reader'&&process.env.NEOPI_READER_FILE){
+    const definition=JSON.parse(readFileSync(join(agentDir,'policy','capabilities','roles','reader.json'),'utf8'))
+    if(!definition.tools.includes('neopi_read'))throw Error('Missing reader capability')
+    registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
+  }
+  const capabilityMap:Record<string,string>={neopi_read:'workspace.read',neopi_grep:'workspace.grep',neopi_find:'workspace.find',neopi_ls:'workspace.list',neopi_write:'workspace.write',neopi_edit:'workspace.edit',neopi_code_search:'code.search',neopi_git_read:'git.read',neopi_role_memory:'memory.role.read',ctx_search:'context.search'}
+  const capIds=legacyTools.map(x=>capabilityMap[x]).filter(Boolean)
+  if(capIds.length){
+    const access=role.startsWith('legacy-')?legacyRoleAccess(agentDir,role):{requests:capIds,capabilities:[],paths:[]}
+    const assigned=access.paths
+    const installed=['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','memory.role.read']
+    registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:access.requests,installed,policy:capIds,approved:access.capabilities,assignedPaths:assigned})
+  }
+  const connectorPolicyFile=join(profileRoot(),'connectors-policy.json')
+  if(existsSync(connectorPolicyFile)&&!role.startsWith('legacy-')){
+    const connectorPolicy=JSON.parse(readFileSync(connectorPolicyFile,'utf8'))
+    if(connectorPolicy?.schemaVersion!==1||!Array.isArray(connectorPolicy.grants))throw Error('Invalid local connector policy')
+    const connectorEngine=createConnectorEngine({role,grants:connectorPolicy.grants,policyFile:connectorPolicyFile})
+    connectorTools=registerConnectorTools(pi,connectorEngine)
+  }
+  const addition=personal?'\n[Personal instructions within role policy]\n'+personal:''
+  installMemory(pi,memoryBinding())
+  let current=contract('')
+  pi.on('input',(e:any)=>{if(lead&&e.source!=='extension')current=contract(e.text);return {action:'continue'}})
+  pi.on('before_agent_start',(e:any)=>{
+    const policy=authorize({role,action:'infer',target:'provided-data',scopes:selectScopes({role,prompt:e.prompt})})
+    return {systemPrompt:e.systemPrompt+'\n[NEOPI_STUDIO]\n'+policy.prompt+'\n'+body+addition+'\n'+instruction(lead?current:contract(e.prompt),lead,false)}
+  })
+  const outboundGuard=(e:any,ctx:any)=>{
+    if(!JSON.stringify(e.payload).includes('[NEOPI_STUDIO]'))throw Error('Missing NeoPi instructions')
+    return assertOutboundAllowed(e.payload,{profile:profileRoot(),role,instructions:body+addition,provider:ctx.model?.provider,model:ctx.model?.id})
+  }
+  ;(outboundGuard as any)[Symbol.for('neopi.outbound.guard.v1')]=true
+  pi.on('before_provider_request',outboundGuard)
+  pi.on('tool_call',(e:any,ctx:any)=>{
+    const q=e.input.request??e.input
+    if(lead&&current.level==='V3'&&(e.toolName==='team_finish'||e.toolName==='task_graph'&&q.action==='finish')&&q.outcome==='SUCCESS'){
+      const branch=ctx.sessionManager.getBranch(),s=readJournal(branch)
+      if(!current.checks||s.corrupt||!reviewer(s.graph,[],branch))return {block:true,reason:'Independent review not attested'}
+    }
+    if(lead&&coordinatorTools.includes(e.toolName))return
+    if(role==='reader'&&e.toolName==='neopi_read'&&process.env.NEOPI_READER_FILE&&e.input.path===process.env.NEOPI_READER_FILE)return
+    if(!lead&&role==='mini-analyst'&&['ctx_execute','ctx_search'].includes(e.toolName))return
+    if(!lead&&role.startsWith('legacy-')&&legacyTools.includes(e.toolName))return
+    if(connectorTools.includes(e.toolName))return
+    return {block:true,reason:'Outside the NeoPi Studio capability set.'}
+  })
+}

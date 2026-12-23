@@ -1,0 +1,15 @@
+{
+  "name": "neopi-studio",
+  "private": true,
+  "version": "2.3.0",
+  "type": "module",
+  "engines": {"node": ">=24"},
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typebox": "1.3.27",
+    "context-mode": "2.2.21",
+    "context-fold": "0.7.0"
+  }
+}

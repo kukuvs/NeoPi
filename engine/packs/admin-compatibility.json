@@ -1,0 +1,5 @@
+{
+  "pi-inspector": {"model":"openai/gpt-6-luna","thinking":"off"},
+  "pi-admin": {"model":"openai/gpt-6.1-terra","thinking":"medium"},
+  "pi-verifier": {"model":"openai/gpt-6.1-terra","thinking":"medium"}
+}

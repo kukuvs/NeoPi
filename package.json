@@ -1,0 +1,12 @@
+{
+  "name": "neopi-installer",
+  "private": true,
+  "version": "2.3.0",
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "setup": "node neopi.mjs install",
+    "test": "node --test tests/*.test.mjs",
+    "audit:source": "node scripts/audit.mjs",
+    "build": "python scripts/build.py"
+  }
+}
