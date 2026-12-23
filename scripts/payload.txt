@@ -20,6 +20,8 @@ engine/core/resolve.mjs
 engine/core/rules.ru.json
 engine/core/runtime.mjs
 engine/extensions/neopi-admin.ts
+engine/extensions/neopi-documents.ts
+engine/extensions/neopi-extras.ts
 engine/extensions/neopi-orca.ts
 engine/extensions/neopi-ui/bottom.ts
 engine/extensions/neopi-ui/chat.ts

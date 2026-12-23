@@ -55,12 +55,16 @@ test('shell operation executes an exact local process and returns Pi result shap
   assert.equal(result.details.connector, 'shell')
 })
 
-test('SSH fixture receives only the approved host and exact remote command in batch mode', async () => {
-  let seen
+test('SSH fixture pins the Windows system client and restricts host key and forwarding behavior', async () => {
+  let seen, options
   const operation = { id: 'host_uptime', connector: 'ssh', host: 'server.example', remoteCommand: 'uptime' }
-  const engine = createConnectorEngine({ role, grants: [grant(operation)], adapters: { ssh: { async run(args) { seen = args; return { stdout: 'fixture uptime' } } } } })
+  const engine = createConnectorEngine({ role, grants: [grant(operation)], adapters: { ssh: { async run(args, opts) { seen = args; options = opts; return { stdout: 'fixture uptime' } } } } })
   assert.deepEqual(await engine.invoke(operation.id), { stdout: 'fixture uptime', stderr: '' })
-  assert.deepEqual(seen, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', '--', 'server.example', 'uptime'])
+  assert.deepEqual(seen, ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', '-o', 'StrictHostKeyChecking=yes', '-o', 'ClearAllForwardings=yes', '-o', 'PermitLocalCommand=no', '--', 'server.example', 'uptime'])
+  assert.equal(path.win32.isAbsolute(options.executable), true)
+  assert.ok(options.env.ProgramData && options.env.ProgramData === process.env.ProgramData)
+  assert.equal(options.executable.toLowerCase().endsWith('\\system32\\openssh\\ssh.exe'), true)
+  assert.equal(options.executable.toLowerCase().includes('\\repo\\'), false)
 })
 
 test('web adapter uses an injected fixture, GET only, and bounded response', async () => {

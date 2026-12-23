@@ -161,7 +161,7 @@ for(const def of effectiveDefinitions){
   assert(granted.every(x=>declared.includes(x))&&declared.every(x=>granted.includes(x)),`Connector tool definition mismatch for ${def.name}`)
 }
 const legacyContext=legacy.some(name=>read(join(agent,'policy/capabilities/roles',name+'.json')).tools?.includes('ctx_search'))
-const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','extensions/neopi-ui/index.ts','extensions/neopi-admin.ts','extensions/neopi-orca.ts','extensions/neopi-utilities.ts',...(legacyContext?['selective.ts']:[]),'bridge.ts']
+const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','extensions/neopi-ui/index.ts','extensions/neopi-admin.ts','extensions/neopi-documents.ts','extensions/neopi-extras.ts','extensions/neopi-orca.ts','extensions/neopi-utilities.ts',...(legacyContext?['selective.ts']:[]),'bridge.ts']
 const args=[cli,'--no-extensions','--no-context-files','--no-skills','--no-mcp','--no-prompt-templates',
   ...extensions.flatMap(f=>['-e',path(f)])]
 if(action==='start'||action==='rpc'){

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { execFile } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import path from 'node:path'
 
 const execFileAsync = promisify(execFile)
 const ID = /^[a-z][a-z0-9._-]{0,79}$/
@@ -78,9 +79,15 @@ function createInvoker(operation, adapters, limits) {
     }
     case 'ssh': return async () => {
       if(operation.bridgeUrl)return localMcp(operation.bridgeUrl,limits.timeoutMs,adapters.fetch??globalThis.fetch,operation)
-      const args = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', '--', operation.host, operation.remoteCommand]
+      const systemRoot = process.env.SystemRoot ?? process.env.WINDIR
+      if (process.platform !== 'win32' || !systemRoot) throw new Error('SSH operation failed')
+      const executable = path.win32.join(systemRoot, 'System32', 'OpenSSH', 'ssh.exe')
+      const args = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', '-o', 'StrictHostKeyChecking=yes', '-o', 'ClearAllForwardings=yes', '-o', 'PermitLocalCommand=no', '--', operation.host, operation.remoteCommand]
       try {
-        const result = adapters.ssh?.run ? await adapters.ssh.run(args, { env: connectorEnvironment(), timeoutMs: limits.timeoutMs }) : await execFileAsync('ssh', args, { env: connectorEnvironment(), shell: false, windowsHide: true, timeout: limits.timeoutMs, maxBuffer: MAX_OUTPUT })
+        // Windows OpenSSH resolves the system configuration under ProgramData even for -G.
+        const env = connectorEnvironment()
+        if (process.env.ProgramData) env.ProgramData = process.env.ProgramData
+        const result = adapters.ssh?.run ? await adapters.ssh.run(args, { executable, env, timeoutMs: limits.timeoutMs }) : await execFileAsync(executable, args, { env, shell: false, windowsHide: true, timeout: limits.timeoutMs, maxBuffer: MAX_OUTPUT })
         return { stdout: String(result.stdout ?? '').slice(0, MAX_OUTPUT), stderr: String(result.stderr ?? '').slice(0, MAX_OUTPUT) }
       } catch { throw new Error('SSH operation failed') }
     }
@@ -146,7 +153,7 @@ async function localMcp(url,timeoutMs,send,ssh){
     throw Error('Incomplete MCP response')
   }
   try{
-    const init=await post('initialize',1,{protocolVersion:version,capabilities:{},clientInfo:{name:'NeoPi',version:'2.3.1'}})
+    const init=await post('initialize',1,{protocolVersion:version,capabilities:{},clientInfo:{name:'NeoPi',version:'2.3.2'}})
     if(!/^\d{4}-\d{2}-\d{2}$/.test(init?.protocolVersion))throw Error('Invalid protocol')
     headers['mcp-protocol-version']=init.protocolVersion
     await post('notifications/initialized')

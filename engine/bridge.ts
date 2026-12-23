@@ -21,7 +21,7 @@ export default function neoPiBridge(pi:any){
   if(!/^[a-z][a-z0-9-]*$/.test(role))throw Error('Invalid Studio role')
   const lead=role==='coordinator'
   if(lead)registerStudio(pi,agentDir)
-  const coordinatorTools=['neopi_capability_lens','neopi_capability_preflight','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
+  const coordinatorTools=['neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
   let connectorTools:string[]=[]
   if(lead)pi.on('session_start',()=>{
     pi.setActiveTools(pi.getActiveTools().filter((name:string)=>coordinatorTools.includes(name)||connectorTools.includes(name)))

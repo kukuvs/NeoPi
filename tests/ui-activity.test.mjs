@@ -15,9 +15,9 @@ test("retains assigned active root, omits empty objective wrapper, and reports u
   assert.equal(visible[0].task.attempts.at(-1).role, "frontend-engineer");
   const shown = prioritizeActiveTasks([
     { id: "one", status: "done" }, { id: "two", status: "done" },
-    { id: "three", status: "done" }, { id: "root", status: "active", agent: "atlas-frontend" },
+    { id: "three", status: "done" }, { id: "root", status: "active", agent: "example-worker" },
   ], graph);
-  assert.equal(shown[0].agent, "atlas-frontend");
+  assert.equal(shown[0].agent, "example-worker");
   assert.deepEqual(visibleTaskRows([{ task: { id: "wrapper", attempts: [] }, children: [] }], { root: "wrapper" }), []);
   assert.deepEqual(visibleTaskRows([{ task: { id: "failed-root", state: "FAILED", attempts: [] }, children: [] }], { root: "failed-root" }).map(row => row.task.id), ["failed-root"]);
   assert.deepEqual(queueActivity({ swarm: ["SWARM OPEN", "Active 1 Held 0 Waiting 0", "Ready 0 Unsettled 1 Width 2"] }),
