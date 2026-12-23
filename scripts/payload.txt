@@ -1,6 +1,17 @@
 ADMIN.md
 AGENTS.md
 CONNECTORS.md
+DOC/README.md
+DOC/agents.md
+DOC/architecture.md
+DOC/commands.md
+DOC/customization.md
+DOC/development.md
+DOC/install.md
+DOC/migration.md
+DOC/privacy.md
+DOC/troubleshooting.md
+DOC/updates.md
 GUIDE.md
 LICENSE
 NeoPi.cmd
