@@ -71,7 +71,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 						...(params.workspaceMode ? { workspaceMode: params.workspaceMode } : {}),
 						...(params.group ? { group: params.group } : {}),
 						...(params.unavailableRoles ? { unavailableRoles: params.unavailableRoles } : {}),
-					});
+					}, access);
 					if (!result) return { content: [{ type: "text", text: JSON.stringify({ recommendation: null, reason: "No visible/spawnable relevant primary or declared fallback role satisfies every requested tool, environment, shell and write-scope constraint." }) }], details: { status: "no-route" } };
 					const { role, ...recommendation } = result;
 					return { content: [{ type: "text", text: JSON.stringify({ recommendation: { role: role.name, outbound: access(role.name), model: recommendation.model, thinking: recommendation.thinking, modelRationale: recommendation.modelRationale, routeKind: recommendation.routeKind, ...(recommendation.fallbackFrom ? { fallbackFrom: recommendation.fallbackFrom } : {}), rationale: recommendation.rationale, tools: role.tools, lens: role.lens, mcp: role.mcp, authority: role.authority, allowedModels: role.allowedModels, defaultModel: role.defaultModel, fallbackRoles: role.fallbackRoles } }, null, 2) }], details: { status: "recommended", role: role.name } };

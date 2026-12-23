@@ -1,5 +1,5 @@
 import {roleRoot} from '../../../runtime/generated.mjs'
-import {score} from "./ranking.mjs";
+import {score, preferReady} from "./ranking.mjs";
 import { lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { getAgentConfigDir, getEffectiveAgentDefinitions, type ResolvedAgentDefinition } from "./definitions.ts";
@@ -87,6 +87,7 @@ function normalizeSearchPhrase(value: string): string {
 export function recommendCapabilityRoute(
 	entries: readonly CapabilityCatalogEntry[],
 	request: CapabilityRouteRequest,
+	access?: (role: string) => string,
 ): CapabilityRouteRecommendation | undefined {
 
 	const group = request.group ? OVERLAP_GROUPS[request.group] : undefined;
@@ -121,7 +122,7 @@ export function recommendCapabilityRoute(
 		const boundary = group?.prefer?.[request.workspaceMode ?? ""] === entry.name ? 10 : 0;
 		return { entry, score: relevance + boundary };
 	}).sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name));
-	const selected = ranked[0]?.entry;
+	const selected = preferReady(ranked, access)?.entry;
 	if (!selected || (!group && ranked[0]!.score === 0)) return undefined;
 	if (routeKind === "fallback") fallbackFrom = primaryPool.filter((entry) => entry.fallbackRoles.includes(selected.name)).map((entry) => entry.name);
 	const model = selected.defaultModel;

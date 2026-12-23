@@ -5,6 +5,7 @@
 ### Swarm worker permissions
 
 - Show outbound consent on catalog entries and name the blocked role in the UI.
+- Prefer a similarly relevant approved local reader with matching tools when possible.
 - Ask for individual worker consent before starting an interactive team. Recheck the whole team before creating a graph. No automatic grants or new file permissions.
 - Support `/permissions <role>` and distinguish missing, partial and complete worker consent in doctor.
 

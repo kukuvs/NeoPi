@@ -1,4 +1,18 @@
 const refined= true
+// Input has already passed domain, tool, environment and caller constraints.
+// Prefer a consented alternative only for a comparable, read-only local route.
+export function preferReady(ranked, access) {
+ const best=ranked[0]
+ if(!best || !access || best.score<=0)return best
+ const local=e=>e.lens.readOnly && e.authority.shell==='none' && !e.mcp.servers.length &&
+   !e.tools.some(tool=>tool.startsWith('neopi_connector_'))
+ if(!local(best.entry) || access(best.entry.name)==='consent_bound')return best
+ const tools=new Set(best.entry.tools)
+ return ranked.find(({entry,score})=>score>0 && score>=best.score*0.8 &&
+   local(entry) && entry.lens.writeScope===best.entry.lens.writeScope &&
+   entry.tools.length===tools.size && entry.tools.every(t=>tools.has(t)) &&
+   access(entry.name)==='consent_bound') ?? best
+}
 const statistics=/статист|подсч|посчит|агреги|вхожден|частот|сосчита|\b(?:count(?:s|ing|ed)?|frequenc\w*|aggregat\w*|statistic\w*|histograms?|profiling)\b/
 const extraction=/извле|прочит|вытащ|распозна[йвт]|\b(?:extract\w*|parse|ocr)\b/
 const concepts=[

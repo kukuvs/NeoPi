@@ -5,8 +5,20 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { registerTeamTools } from '../engine/team-tools.mjs'
 import { approveRole } from '../engine/extensions/neopi-welcome.ts'
+import { preferReady } from '../engine/swarm/src/agents/ranking.mjs'
 import { readiness } from '../engine/runtime/readiness.mjs'
 import { resolveOutboundInstructions, instructionHash } from '../engine/outbound.mjs'
+
+test('prefer a relevant approved local route without adding tools or privileges',()=>{
+  const row=(name,score,change={})=>({score,entry:{name,tools:['neopi_ls'],lens:{readOnly:true,writeScope:'none'},authority:{shell:'none'},mcp:{servers:[]},...change}})
+  const best=row('blocked',10), ready=row('ready',8)
+  const access=name=>name==='blocked'?'no_consent':'consent_bound'
+  assert.equal(preferReady([best,ready],access),ready)
+  for(const other of [row('weak',1),row('shell',10,{authority:{shell:'contractual'}}),row('write',10,{lens:{readOnly:false}}),row('extra',10,{tools:['neopi_ls','neopi_read']}),row('remote',9,{mcp:{servers:['server']}})]){
+    assert.equal(preferReady([best,other],access),best)
+  }
+  assert.equal(preferReady([best,ready],()=> 'no_consent'),best)
+})
 
 function authorizeReader(t) {
   const root = fs.mkdtempSync(join(os.tmpdir(), 'neopi-team-consent-'))

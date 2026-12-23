@@ -37,7 +37,7 @@ export const consentPreflight = (roles, ctx) => {
 export function registerTeamTools(pi, invoke, approveRole) {
   const run = async (call, request, signal, ctx) => invoke(call, { request }, signal, ctx)
   const prompted = new Set()
-  pi.registerTool({ name: 'team_execute', label: 'Execute team plan', description: 'Run a text-only team plan through Swarm. Provide the objective, overall goal, and tasks as role plus prompt; the coordinator creates bounded packets, acceptance criteria and assignments, then starts scheduling.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'goal', 'tasks'], properties: {
+  pi.registerTool({ name: 'team_execute', label: 'Execute team plan', description: 'Resolve routine failures yourself within approved scope. First check tool coverage and prefer a qualified consented route. If a role is unavailable, try a suitable approved alternative or handle safe work directly when permitted. Do not retry denied access, expand scope or claim an unperformed check. Ask the owner only for missing authority, material risk or a decision you cannot resolve. Run a text-only team plan through Swarm. Provide the objective, overall goal, and tasks as role plus prompt; the coordinator creates bounded packets, acceptance criteria and assignments, then starts scheduling.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'goal', 'tasks'], properties: {
     objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, goal: str(480), scope: str(480), tasks: { type: 'array', minItems: 1, maxItems: 8, items: task }, width: { type: 'integer', minimum: 1, maximum: 8 }
   } }, async execute(call, args, signal, _update, ctx) {
     try {
