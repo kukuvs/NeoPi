@@ -35,3 +35,22 @@ test('prohibits unrequested tools, shell and path traversal',t=>{
   const {profile}=setup(t)
   for(const args of [['--tools','shell'],['--tools','git.read'],['--tools','workspace.write','--paths','../secret']]) assert.equal(grantCommand(profile,['plan','sample',...args]).ok,false)
 })
+
+test('alias requests map to canonical grants and revocation',t=>{
+  const {profile,dir}=setup(t), file=path.join(dir,'agent.yaml'), manifest=JSON.parse(fs.readFileSync(file,'utf8'))
+  manifest.tools={required:['read','write'],optional:['ctx_search']}; fs.writeFileSync(file,JSON.stringify(manifest))
+  const args=['sample','--tools','read,workspace.write','--paths','src/file.txt'], plan=grantCommand(profile,['plan',...args])
+  assert.equal(plan.ok,true); assert.equal(grantCommand(profile,['allow',...args,'--plan',plan.allowPlan]).ok,true)
+  assert.deepEqual(packageGrants(profile,readPackage(dir)).capabilities,['workspace.read','workspace.write'])
+  const revoke=grantCommand(profile,['plan','sample']); assert.equal(grantCommand(profile,['revoke','sample','--plan',revoke.revokePlan]).ok,true)
+  assert.deepEqual(packageGrants(profile,readPackage(dir)).capabilities,[])
+})
+test('rejects hard-linked passport and grant record',t=>{
+  const {profile,dir}=setup(t), passport=path.join(dir,'agent.yaml'), link=path.join(profile,'linked.json')
+  fs.linkSync(passport,link); assert.equal(grantCommand(profile,['plan','sample']).ok,false)
+  fs.unlinkSync(link)
+  const args=['sample','--tools','workspace.read'], plan=grantCommand(profile,['plan',...args]); grantCommand(profile,['allow',...args,'--plan',plan.allowPlan])
+  fs.linkSync(path.join(profile,'package-grants','sample.json'),link)
+  assert.deepEqual(packageGrants(profile,readPackage(dir)).capabilities,[])
+  assert.equal(grantCommand(profile,['plan','sample']).ok,false)
+})

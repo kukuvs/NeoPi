@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readPackage, discoverPackages, resolvePackage, loadContext, resourceDigest, presentSkills } from '../engine/runtime/packages.mjs';
+import { readPackage, discoverPackages, resolvePackage, loadContext, resourceDigest, presentSkills, effectivePackage } from '../engine/runtime/packages.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neopi-pkg-'));
@@ -67,3 +67,9 @@ test('rejects a junction ancestor of profile packages', t => {
   assert.throws(() => discoverPackages(root), /symlink|junction/);
   assert.throws(() => readPackage(dir), /symlink|junction/);
 });
+
+test('effectivePackage addresses only a valid single package',t=>{
+ const {root}=fixture(t); assert.equal(effectivePackage(root,'demo').id,'demo')
+ for (const id of ['../demo','CON','con','a/b','a\\b','']) assert.equal(effectivePackage(root,id),undefined)
+ assert.equal(effectivePackage(root,'missing'),undefined)
+})

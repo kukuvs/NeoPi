@@ -57,7 +57,8 @@ function safeFile(root, rel, optional = false) {
     try { stat = fs.lstatSync(current); } catch (e) { if (optional && e.code === 'ENOENT') return null; throw e; }
     if (stat.isSymbolicLink()) throw new Error('symlink in package path');
   }
-  if (!fs.statSync(current).isFile()) throw new Error('package path is not a file');
+  const stat = fs.lstatSync(current);
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error('package path is not a regular unlinked file');
   return current;
 }
 function read(root, rel, optional = false) { const f = safeFile(root, rel, optional); return f ? fs.readFileSync(f, 'utf8') : ''; }
@@ -173,4 +174,19 @@ export function presentSkills(pkg, profile) {
   checkPath(profile);
   return [...new Set([...pkg.skills.required, ...pkg.skills.optional])].filter(id =>
     !!resourceFile(pkg, profile, 'skills', id));
+}
+
+// Resolve one identifier without loading the complete registry; collisions fail closed.
+export function effectivePackage(profile, id) {
+  if (!path.isAbsolute(profile) || typeof id !== 'string' || !ID.test(id) || RESERVED.test(id)) return undefined;
+  try {
+    checkPath(profile);
+    const candidates = [[path.join(CORE, id), 'core'], [path.join(profile, 'packages', id), 'user']]
+      .filter(([dir]) => checkPath(dir, true));
+    if (candidates.length !== 1) return undefined;
+    const [dir, origin] = candidates[0];
+    let pkg = readPackage(dir);
+    if (origin === 'core') pkg = applyOverride(pkg, profile);
+    return { ...pkg, origin };
+  } catch { return undefined; }
 }

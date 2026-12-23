@@ -1,9 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { discoverPackages, resourceDigest } from './packages.mjs'
+import { effectivePackage, resourceDigest } from './packages.mjs'
 
 const ALLOWED = new Set(['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','context.search'])
+const ALIASES = Object.freeze({read:'workspace.read',grep:'workspace.grep',find:'workspace.find',ls:'workspace.list',write:'workspace.write',edit:'workspace.edit',code_search:'code.search',git_read:'git.read',ctx_search:'context.search'})
+const canonical = x => Object.hasOwn(ALIASES,x) ? ALIASES[x] : x
+const requestedCapabilities = pkg => new Set([...pkg.tools.required,...pkg.tools.optional].map(canonical))
 const ID = /^[a-z][a-z0-9-]{0,47}$/
 const EMPTY = () => ({capabilities:[],paths:[]})
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -22,9 +25,9 @@ function checkPath(target, optional = false) {
 function validId(id) { return typeof id === 'string' && ID.test(id) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(id) }
 function selected(profile,id) {
   if (!validId(id)) throw Error('Invalid package id')
-  const matches = discoverPackages(profile).filter(x=>x.id===id)
-  if (matches.length !== 1 || matches[0].status === 'INVALID') throw Error('Package unavailable or invalid')
-  return matches[0]
+  const pkg = effectivePackage(profile,id)
+  if (!pkg) throw Error('Package unavailable or invalid')
+  return pkg
 }
 function fingerprint(profile,pkg) {
   return hash({schema:pkg.schema,id:pkg.id,version:pkg.version,description:pkg.description,category:pkg.category,competencies:pkg.competencies,model:pkg.model,tools:pkg.tools,skills:pkg.skills,mcp:pkg.mcp,policies:pkg.policies,knowledge:pkg.knowledge,instructions:pkg.instructions,resources:resourceDigest(pkg,profile)})
@@ -41,7 +44,7 @@ function getRecord(profile,id) {
   return data
 }
 function validPath(value) {
-  return typeof value === 'string' && value.length > 0 && value.length <= 512 && !path.isAbsolute(value) && !path.win32.isAbsolute(value) && !/[\x00-\x1f\x7f,:]/.test(value) && !value.split(/[\\/]/).some(x=>!x || x==='.' || x==='..')
+  return typeof value === 'string' && value.length > 0 && value.length <= 512 && !path.isAbsolute(value) && !path.win32.isAbsolute(value) && !/[\x00-\x1f\x7f,:]/.test(value) && !value.split(/[\\/]/).some(x=>!x || x==='.' || x==='..' || /[. ]$/.test(x) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(x) || /[<>"|?*]/.test(x))
 }
 function parse(args) {
   if (!Array.isArray(args) || args.some(x=>typeof x!=='string') || !['plan','allow','revoke'].includes(args[0]) || !validId(args[1])) throw Error('Invalid grant command')
@@ -52,7 +55,7 @@ function parse(args) {
     options[key]=value
   }
   const csv = (s) => s ? s.split(',') : []
-  const capabilities=csv(options['--tools']), paths=csv(options['--paths'])
+  const capabilities=csv(options['--tools']).map(canonical), paths=csv(options['--paths'])
   if (new Set(capabilities).size!==capabilities.length || capabilities.some(x=>!ALLOWED.has(x))) throw Error('Invalid capabilities')
   if (new Set(paths).size!==paths.length || paths.some(x=>!validPath(x))) throw Error('Invalid assigned paths')
   return {action:args[0],id:args[1],capabilities:capabilities.sort(),paths:paths.sort(),confirmation:options['--plan']}
@@ -60,7 +63,7 @@ function parse(args) {
 function prepare(profile,request) {
   checkPath(profile)
   const pkg=selected(profile,request.id), record=getRecord(profile,request.id), digest=fingerprint(profile,pkg)
-  const requested=new Set([...pkg.tools.required,...pkg.tools.optional])
+  const requested=requestedCapabilities(pkg)
   if (request.capabilities.some(x=>!requested.has(x))) throw Error('Capability not requested by package')
   if (request.paths.length && !request.capabilities.some(x=>x==='workspace.write'||x==='workspace.edit')) throw Error('Paths require a write or edit request')
   const proposal={schema:1,id:pkg.id,fingerprint:digest,capabilities:request.capabilities,paths:request.paths}
@@ -74,7 +77,7 @@ export function packageGrants(profile,pkg) {
     if (fingerprint(profile,pkg)!==digest) return EMPTY()
     const record=getRecord(profile,pkg.id)
     if (!record || record.fingerprint!==digest) return EMPTY()
-    const requested=new Set([...actual.tools.required,...actual.tools.optional])
+    const requested=requestedCapabilities(actual)
     if (record.capabilities.some(x=>!requested.has(x))) return EMPTY()
     return {capabilities:[...record.capabilities],paths:[...record.paths]}
   } catch { return EMPTY() }
