@@ -44,7 +44,7 @@ try{
   const editedRollback=cli(['rollback'],false)
   assert.notEqual(editedRollback.status,0,'Rollback unexpectedly accepted edited managed files')
   for(const rel of preserved)assert.equal(sha(rel),editedHash[rel],`Rejected rollback changed ${rel}`)
-  assert.match(editedRollback.stderr+editedRollback.stdout,/conflict|changed|doctor/i)
+  assert.match(editedRollback.stderr+editedRollback.stdout,/Legacy role differs from its clean template/)
 
   // Separate clean home: exercise rollback where no user files have changed.
   const clean=path.join(temp,'clean home with spaces ё'),cleanEnv={...env,NEOPI_HOME:clean}

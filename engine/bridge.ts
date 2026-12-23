@@ -14,7 +14,7 @@ import {profileInstructions,profileRoot} from './profile.mjs'
 import {memoryBinding} from './memory-binding.mjs'
 import {assertOutboundAllowed,coordinatorInstructions} from './outbound.mjs'
 import {registerCapabilities,createConnectorEngine,registerConnectorTools} from './capabilities.mjs'
-import {compose,canDelegate,readRules} from './core/prompt.mjs'
+import {compose,canDelegate,readRules,policyInventory} from './core/prompt.mjs'
 import {registerPolicies} from './extensions/neopi-policy.ts'
 import {bindInstructions} from './outbound.mjs'
 import {existsSync} from 'node:fs'
@@ -24,7 +24,8 @@ export default function neoPiBridge(pi:any){
   const role=process.env.PI_SUBAGENT_AGENT||'coordinator'
   if(!/^[a-z][a-z0-9-]*$/.test(role))throw Error('Invalid Studio role')
   const lead=role==='coordinator'
-  if(lead){registerStudio(pi,agentDir);registerPolicies(pi)}
+  let lastPolicyView:any
+  if(lead){registerStudio(pi,agentDir);registerPolicies(pi,()=>lastPolicyView)}
   const coordinatorTools=['neopi_policy','neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
   let connectorTools:string[]=[]
   const operationTypes=new Map<string,string>()
@@ -79,6 +80,7 @@ export default function neoPiBridge(pi:any){
     const follow=/^(?:продолж|дальше|теперь|тогда|там |ещ[её]|повтор|continue|then |now |resume|retry)/iu.test(e.prompt.trim())
     context={profile,role,body,personal,cwd:process.cwd(),prompt:e.prompt,previous:follow?previous:''}
     const compiled=compose({...context,tool:follow?lastTool:'',args:follow?{operation:lastOperation}:{}})
+    if(lead)lastPolicyView=policyInventory(compiled.diagnostics)
     presented.clear()
     for(const entry of compiled.diagnostics.selected)presented.add(entry.source)
     for(const name of compiled.diagnostics.scopes)if(compiled.diagnostics.procedures)presented.add('core:'+name)

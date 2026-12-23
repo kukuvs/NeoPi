@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import { join } from 'node:path'
+import { isOutboundAllowed, resolveOutboundInstructions } from './outbound.mjs'
+
 const str = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: '\\S' })
 const item = { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, text: str(240) } }
 const task = { type: 'object', additionalProperties: false, required: ['role', 'prompt'], properties: {
@@ -9,10 +13,37 @@ const response = (data, isError = false) => ({ content: [{ type: 'text', text: J
 /** Coordinator-facing convenience tools. invoke must execute the native Task Graph handler in this same session. */
 export function registerTeamTools(pi, invoke) {
   const run = async (call, request, signal, ctx) => invoke(call, { request }, signal, ctx)
+  const consentPreflight = (roles, ctx) => {
+    const profile = process.env.NEOPI_PROFILE_DIR
+    let pins = {}, assignments = {}
+    try { pins = JSON.parse(process.env.NEOPI_STUDIO_PINS || '{}') } catch {}
+    try { if (profile) assignments = JSON.parse(fs.readFileSync(join(profile, 'assignments.json'), 'utf8')) } catch {}
+    const problems = []
+    for (const role of [...new Set(roles)]) {
+      const selectedModel = role === 'coordinator' && ctx?.model?.provider && ctx?.model?.id
+        ? `${ctx.model.provider}/${ctx.model.id}` : pins[role]?.model ?? assignments.roles?.[role]?.model
+      const match = typeof selectedModel === 'string' && selectedModel.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?)$/)
+      if (!profile || !match) { problems.push({ role, reason: 'model_unavailable' }); continue }
+      const [, provider, model] = match
+      if (ctx?.modelRegistry?.getAvailable && !ctx.modelRegistry.getAvailable().some(m => m.provider === provider && m.id === model)) {
+        problems.push({ role, provider, model, reason: 'model_unavailable' }); continue
+      }
+      try {
+        const check = isOutboundAllowed({}, { profile, role, instructions: resolveOutboundInstructions(profile, role), provider, model })
+        if (!check.ok) problems.push({ role, provider, model, reason: check.reason })
+      } catch { problems.push({ role, provider, model, reason: 'instructions_unavailable' }) }
+    }
+    return problems
+  }
   pi.registerTool({ name: 'team_execute', label: 'Execute team plan', description: 'Run a text-only team plan through Swarm. Provide the objective, overall goal, and tasks as role plus prompt; the coordinator creates bounded packets, acceptance criteria and assignments, then starts scheduling.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'goal', 'tasks'], properties: {
     objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, goal: str(480), scope: str(480), tasks: { type: 'array', minItems: 1, maxItems: 8, items: task }, width: { type: 'integer', minimum: 1, maximum: 8 }
   } }, async execute(call, args, signal, _update, ctx) {
     try {
+      const blocked = consentPreflight(args.tasks.map(t => t.role), ctx)
+      if (blocked.length) {
+        const rows = blocked.map(x => x.provider ? `${x.role} (${x.provider}/${x.model}: ${x.reason})` : `${x.role} (${x.reason})`).join(', ')
+        return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. Review each exact role and model with /permissions, then retry team_execute. No team graph changes were made.`, blocked }, true)
+      }
       const status = await run(call, { action: 'status' }, signal, ctx); const revision = status.details?.revision ?? 0
       const packets = args.tasks.map((t, i) => ({ ...t, id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
       const children = packets.map(t => ({ id: t.id, title: t.title, description: t.prompt.slice(0, 480), goal: t.goal, scope: t.scope, constraints: [], inputs: [], outputs: t.outputs, criteria: t.criteria, parent: args.objective, dependencies: t.dependencies ?? [], required: true, reason: 'Assigned by coordinator for this objective.' }))

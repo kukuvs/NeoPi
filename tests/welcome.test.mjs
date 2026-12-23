@@ -73,3 +73,21 @@ test('cancelled consent blocks input and local exit commands shut Pi down', asyn
   await commands.get('close').handler('', ctx);
   assert.equal(ctx.closed, true);
 });
+
+test('/permissions lists launched legacy roles with their pinned model', async t => {
+  const root = profile(t), commands = new Map();
+  const previous = process.env.NEOPI_PROFILE_DIR, oldPins = process.env.NEOPI_STUDIO_PINS, oldRoles = process.env.NEOPI_STUDIO_ROLES;
+  process.env.NEOPI_PROFILE_DIR = root;
+  process.env.NEOPI_STUDIO_PINS = JSON.stringify({ 'legacy-reader': { model: 'openai/test-model' } });
+  process.env.NEOPI_STUDIO_ROLES = JSON.stringify(['coordinator', 'legacy-reader']);
+  t.after(() => {
+    previous === undefined ? delete process.env.NEOPI_PROFILE_DIR : process.env.NEOPI_PROFILE_DIR = previous;
+    oldPins === undefined ? delete process.env.NEOPI_STUDIO_PINS : process.env.NEOPI_STUDIO_PINS = oldPins;
+    oldRoles === undefined ? delete process.env.NEOPI_STUDIO_ROLES : process.env.NEOPI_STUDIO_ROLES = oldRoles;
+  });
+  const pi = { on() {}, registerCommand: (name, def) => commands.set(name, def) };
+  welcome(pi);
+  let choices = [];
+  await commands.get('permissions').handler('', { hasUI: true, model: { provider: 'openai', id: 'gpt-6-luna' }, ui: { select: async (_title, options) => { choices = options; return undefined; } } });
+  assert.ok(choices.some(x => x.startsWith('legacy-reader · openai/test-model ·')));
+});

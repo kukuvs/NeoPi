@@ -3,15 +3,22 @@ import {readMode,setMode,saveRule,readRules} from '../core/prompt.mjs'
 import {inspectOutbound} from '../outbound.mjs'
 
 const modes=['personal','balanced','swarm','research','engineering','custom']
-export function registerPolicies(pi:any){
+export function registerPolicies(pi:any,getApplied:()=>any=()=>undefined){
   pi.registerCommand('mode',{description:'Choose how NeoPi plans and delegates work',handler:async(_:string,ctx:any)=>{
     if(!ctx.hasUI)return
     const mode=await ctx.ui.select('Режим работы · '+readMode(profileRoot()),modes)
     if(mode)setMode(profileRoot(),mode)
   }})
   pi.registerCommand('policies',{description:'Local policy inventory',handler:async(_:string,ctx:any)=>{
-    const rows=readRules(profileRoot()).rules.map((r:any)=>[r.id,r.scope,r.kind,'v'+r.version].join(' · '))
-    if(ctx.hasUI)ctx.ui.notify(rows.join('\n')||'Нет личных политик','info')
+    const applied=getApplied()
+    const personal=applied?.personal??[]
+    const rows=applied
+      ? ['Политики ядра: '+applied.coreScopes.join(', ')+(applied.procedures?' · с процедурами':' · без процедур'),
+         'Применённые личные правила: '+(personal.length?personal.map((r:any)=>`${r.scope}:${r.id}`).join(', '):'нет')]
+      : ['Состав инструкций ещё не собран для запроса. Выполните запрос и проверьте снова.']
+    const stored=readRules(profileRoot()).rules
+    rows.push('Сохранено правил: '+stored.length+(stored.length?' · '+stored.map((r:any)=>r.id).join(', '):''))
+    if(ctx.hasUI)ctx.ui.notify(rows.join('\n'),'info')
   }})
   pi.registerTool({
     name:'neopi_policy',label:'Propose a personal rule',

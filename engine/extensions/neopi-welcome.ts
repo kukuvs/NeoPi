@@ -54,7 +54,9 @@ function roles(): string[] {
   if (!root) return ["coordinator"];
   try {
     const config = JSON.parse(fs.readFileSync(join(root, "assignments.json"), "utf8"));
-    return ["coordinator", ...new Set([...Object.keys(config.roles ?? {}), ...Object.keys(JSON.parse(process.env.NEOPI_STUDIO_PINS||'{}')), ...(config.memoryModel ? ['memory-editor'] : [])].filter((r) => /^[a-z][a-z0-9-]{0,47}$/.test(r) && r !== "coordinator"))];
+    const pins = JSON.parse(process.env.NEOPI_STUDIO_PINS||'{}');
+    const launched = JSON.parse(process.env.NEOPI_STUDIO_ROLES||'[]');
+    return ["coordinator", ...new Set([...Object.keys(config.roles ?? {}), ...Object.keys(pins), ...(Array.isArray(launched)?launched:[]), ...(config.memoryModel ? ['memory-editor'] : [])].filter((r) => typeof r === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(r) && r !== "coordinator"))];
   } catch { return ["coordinator"]; }
 }
 

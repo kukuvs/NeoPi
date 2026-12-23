@@ -16,23 +16,24 @@ test('generated role ownership and contracts resolve through one trusted root un
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
  const moduleUrl=pathToFileURL(path.join(runtime,'generated.mjs')).href,{materialize:installedMaterialize,roleRoot:installedRoleRoot}=await import(moduleUrl)
  const namedFile=path.join(capabilityDir,'contracts.ts')
- const contracts=await import(pathToFileURL(namedFile).href)
- installedMaterialize(agent,out=>{
-  fs.writeFileSync(path.join(out,'agents','reader.md'),'---\nname: reader\n---\nRead supplied data.\n')
-  fs.writeFileSync(path.join(out,'policy','capabilities','roles','reader.json'),JSON.stringify(contract)+'\n')
-  return true
- })
- const trusted=installedRoleRoot(agent)
- assert.equal(trusted,path.join(home,'generated',version))
  const prior=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=agent
+ const priorPins=process.env.NEOPI_STUDIO_PINS;process.env.NEOPI_STUDIO_PINS=JSON.stringify({reader:{model:'openai/test-model',thinking:'low'}})
  try{
+  const contracts=await import(pathToFileURL(namedFile).href)
+  installedMaterialize(agent,out=>{
+   fs.writeFileSync(path.join(out,'agents','reader.md'),'---\nname: reader\n---\nRead supplied data.\n')
+   fs.writeFileSync(path.join(out,'policy','capabilities','roles','reader.json'),JSON.stringify(contract)+'\n')
+   return true
+  })
+  const trusted=installedRoleRoot(agent)
+  assert.equal(trusted,path.join(home,'generated',version))
   const loaded=contracts.loadCurrentCapabilityContract('reader')
   assert.equal(loaded.contract.name,'reader')
   assert.equal(loaded.sha256.length,64)
   assert.equal(installedRoleRoot(agent),trusted)
- }finally{if(prior===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=prior}
- fs.appendFileSync(path.join(trusted,'policy','capabilities','roles','reader.json'),' ')
- assert.throws(()=>installedMaterialize(agent,()=>true),/Generated files edited/)
+  fs.appendFileSync(path.join(trusted,'policy','capabilities','roles','reader.json'),' ')
+  assert.throws(()=>installedMaterialize(agent,()=>true),/Generated files edited/)
+ }finally{if(prior===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=prior;if(priorPins===undefined)delete process.env.NEOPI_STUDIO_PINS;else process.env.NEOPI_STUDIO_PINS=priorPins}
 })
 test('source checkout paths retain their existing direct role root',()=>{
  const profile=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'neopi-source-root-'))),agent=path.join(profile,'agent')

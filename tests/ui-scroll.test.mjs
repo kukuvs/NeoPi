@@ -33,4 +33,12 @@ test('chat decoration memo refreshes when native text or width changes', async t
   assert.doesNotMatch(second,/first/);
   const wider=assistant.render(70).join('\n');
   assert.notEqual(wider,second);
+  const last=new AssistantMessageComponent()
+  chat.children.push(last)
+  state.swarm=['Active 2 Held 0 Unsettled 2']
+  styleChat(chat,state)
+  assert.match(last.render(70).join(''),/Ход работы/)
+  assert.doesNotMatch(last.render(70).join(''),/✓ Итог/)
+  state.swarm=['Active 0 Held 0 Unsettled 0']
+  assert.match(last.render(70).join(''),/✓ Итог/)
 });

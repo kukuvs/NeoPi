@@ -66,7 +66,7 @@ try{
   const grant=cli('connectors','plan',...reader).allowPlan
   cli('connectors','allow',...reader,'--plan',grant)
   cli('doctor')
-  const roleFile=join(home,'profile/agent/agents/reader.md')
+  const roleFile=join(home,'generated',JSON.parse(fs.readFileSync(join(home,'active.json'),'utf8')).current.slice(0,20),'agents','reader.md')
   assert(fs.readFileSync(roleFile,'utf8').includes('neopi_connector_'+grant.slice(0,16)))
   cli('connectors','revoke','--role','reader','--plan',grant)
   cli('doctor')

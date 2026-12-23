@@ -30,6 +30,7 @@ export function recall(db,c,o,prompt){
  return {data,stale}
 }
 export function installMemory(pi,o){
+ if(o.role==='coordinator'&&['off','needs-permission','watching','inactive','unknown'].includes(o.memoryStatus))process.env.NEOPI_MEMORY_STATUS=o.memoryStatus
  const lead=o.role==='coordinator'
  const dir=memoryDir(o.dir)
  const audit=(event,fields={})=>o.audit?.({event,role:o.role,...fields})

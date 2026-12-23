@@ -97,7 +97,7 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
   }
   const version=()=>JSON.parse(run('status')).version
   const reader=join(profile,'instructions','reader.md')
-  const custom=join(profile,'agent','agents','user-outline.md')
+  const custom=()=>join(home,'generated',json(join(home,'active.json')).current.slice(0,20),'agents','user-outline.md')
   const settings=join(profile,'agent','settings.json')
   const assignments=join(profile,'assignments.json')
   const work=join(profile,'work')
@@ -125,12 +125,13 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
     run('doctor')
     assert.equal(read(reader),'Preserve references for '+label+'.\n')
     // Personal additions are loaded by the bridge, never materialized in Swarm metadata.
-    assert.ok(!read(join(profile,'agent','agents','reader.md')).includes(read(reader).trim()))
+    const generatedReader=join(home,'generated',json(join(home,'active.json')).current.slice(0,20),'agents','reader.md')
+    assert.ok(!read(generatedReader).includes(read(reader).trim()))
     assert.equal(json(settings).defaultThinkingLevel,thinking)
     assert.equal(json(assignments).roles.reader.thinking,thinking)
     assert.equal(read(join(work,'notes.txt')),label)
     assert.equal(studio(store,{action:'history'}).length,1+records.length)
-    const role=read(custom)
+    const role=read(custom())
     assert.match(role,/Create an outline/)
     assert.ok(role.includes('Outline for '+label+'.'))
     assert.ok(records.length>0)
@@ -167,7 +168,7 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
   personalize('second','high')
   check(next,'second','high')
   const runningLock=join(home,'running.lock')
-  fs.writeFileSync(runningLock,'{"pid":123,"action":"start"}\n',{flag:'wx'})
+  fs.writeFileSync(runningLock,JSON.stringify({pid:process.pid,action:'start'})+'\n',{flag:'wx'})
   try{runRejected('update',/busy/i)}finally{fs.unlinkSync(runningLock)}
   check(next,'second','high')
   run('rollback')

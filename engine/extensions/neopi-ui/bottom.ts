@@ -5,6 +5,10 @@ import {homedir} from "node:os"
 import {queueActivity} from "./task-activity.mjs"
 
 const compact = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+export function memoryStatusLabel(status: string, width = 120) {
+  if(width<72)return ({ off: "П:выкл", "needs-permission": "П:согласие", watching: "П:авто", inactive: "П:неактивна", unknown: "П:?" } as Record<string,string>)[status] || "П:?";
+  return ({ off: "Память выкл", "needs-permission": "Память: нужно согласие", watching: "Память: авто", inactive: "Память: неактивна", unknown: "Память: ?" } as Record<string,string>)[status] || "Память: ?";
+}
 
 export function summarizeUsage(entries: any[]) {
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -86,7 +90,8 @@ export function installBottom(pi: any, ctx: any, state: any) {
         const blocked=state.tasks.some((x:any)=>["blocked","failed"].includes(x.status))
         const queue=queueActivity(state)
         const active=state.busy||state.tasks.some((x:any)=>x.status==="active")||queue.active
-        const activity=ink(waiting||blocked||queue.held&&!active?gold:active?cyan:green)+(waiting?"? Жду решения":blocked?"! Есть блокировка":active?"● Есть незавершённая работа":queue.held?"◷ Работа удержана":"● Готов")+ink(muted)+"   "+clean(statuses)
+        const memory=memoryStatusLabel(process.env.NEOPI_MEMORY_STATUS||"unknown",width)
+        const activity=ink(muted)+memory+" · "+ink(waiting||blocked||queue.held&&!active?gold:active?cyan:green)+(waiting?"? Жду решения":blocked?"! Есть блокировка":active?"● Есть незавершённая работа":queue.held?"◷ Работа удержана":"● Готов")+ink(muted)+"   "+clean(statuses)
         const right=ink(cyan)+clean(model)+(thinking?" · "+clean(thinking):"")
         if(width<12)return [truncateToWidth("π Pi",width)]
         return [pair(width,location,ink(white)+stats,"10111A"),pair(width,activity,right,"10111A")]

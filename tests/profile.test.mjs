@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {join,resolve} from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {profileRoot,profileInstructions,modelPin} from '../engine/profile.mjs'
-import {memoryBinding} from '../engine/memory-binding.mjs'
+import {memoryBinding,resolveMemoryStatus} from '../engine/memory-binding.mjs'
 import {buildParentEnvSnapshot} from '../engine/swarm/src/launch/child-env.ts'
 import {context} from '../engine/runtime/memory-cli.mjs'
 import {recall} from '../engine/runtime/memory-engine.mjs'
@@ -91,6 +91,14 @@ test('pins accept another provider and reject directives',()=>{
   for(const model of ['*','provider/model:high','provider/model\ntools: bash','one/two,three/four']){
     assert.throws(()=>modelPin({...pin,model}))
   }
+})
+
+test('memory footer status distinguishes disabled, consent-gated, and active watching states',()=>{
+  assert.equal(resolveMemoryStatus({memoryAuto:false},false,false),'off')
+  assert.equal(resolveMemoryStatus({memoryAuto:true},false,false),'needs-permission')
+  assert.equal(resolveMemoryStatus({memoryAuto:true},false,true),'needs-permission')
+  assert.equal(resolveMemoryStatus({memoryAuto:true},true,false),'inactive')
+  assert.equal(resolveMemoryStatus({memoryAuto:true},true,true),'watching')
 })
 import {splitModelRef} from '../engine/swarm/src/agents/model-refs.ts'
 test('model tags survive separate thinking suffixes',()=>{

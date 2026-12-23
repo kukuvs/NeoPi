@@ -3,8 +3,15 @@ import {readFileSync,realpathSync} from 'node:fs'
 import {join,dirname,isAbsolute} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
+import {isOutboundAllowed,resolveOutboundInstructions} from './outbound.mjs'
 import {profileRoot,modelName} from './profile.mjs'
 import assert from 'node:assert/strict'
+
+export function resolveMemoryStatus(config,consent,active){
+  if(config?.memoryAuto!==true)return 'off'
+  if(!consent)return 'needs-permission'
+  return active?'watching':'inactive'
+}
 
 // Bind to the installation, never to a path or role supplied in a prompt.
 export function memoryBinding(env=process.env,cwd=process.cwd(),home=dirname(fileURLToPath(import.meta.url))){
@@ -32,6 +39,18 @@ export function memoryBinding(env=process.env,cwd=process.cwd(),home=dirname(fil
     const text=readFileSync(definition,'utf8').replaceAll(extension,'<context-mode>')
     return [name,createHash('sha256').update(text).digest('hex')]
   }))
+  let memoryStatus='unknown'
+  if(role==='coordinator'){
+    try{
+      const config=JSON.parse(readFileSync(join(local,'assignments.json'),'utf8'))
+      if(config.memoryAuto!==true)memoryStatus='off'
+      else{
+        const [provider,model]=modelName(config.memoryModel??env.NEOPI_MEMORY_MODEL).split('/')
+        const consent=isOutboundAllowed({}, {profile:local,role:'memory-editor',instructions:resolveOutboundInstructions(local,'memory-editor'),provider,model}).ok
+        memoryStatus=resolveMemoryStatus(config,consent,env.NEOPI_STUDIO_AUTO==='1')
+      }
+    }catch{memoryStatus='unknown'}
+  }
   return {editorModel:modelName(env.NEOPI_MEMORY_MODEL),dir,studioDir,workspace,role,session,profile:'studio',version:versions[role],versions,
-    auto:role==='coordinator'&&env.NEOPI_STUDIO_AUTO==='1'}
+    auto:role==='coordinator'&&env.NEOPI_STUDIO_AUTO==='1',memoryStatus}
 }

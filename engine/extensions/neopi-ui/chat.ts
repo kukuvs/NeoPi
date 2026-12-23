@@ -1,3 +1,4 @@
+import {queueActivity} from "./task-activity.mjs"
 import { truncateToWidth,visibleWidth,stripTerminalSequences,wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import {ink,pair,clean,white,green,gold,red,violet} from "./panel.ts"
 
@@ -43,7 +44,7 @@ export function styleChat(chat: any, state: any): void {
     const duration=elapsed>=60?Math.floor(elapsed/60)+" мин "+elapsed%60+" с":elapsed+" с"
     const counted=(n:number,forms:string[])=>n+" "+forms[n%100>=11&&n%100<=14?2:n%10===1?0:n%10>=2&&n%10<=4?1:2]
     const counts=[counted(t.workers.length,["исполнитель","исполнителя","исполнителей"]),counted(t.tools.length,["вызов","вызова","вызовов"]),elapsed?duration:""].filter(Boolean).join("  ·  ")
-    for(const c of t.items)transcript.set(c,{progress:progress.includes(c),first:c===progress[0],final:c===final&&c!==t.assistants[0]&&!hasSummary,heading:"Ход работы    "+muted+counts})
+    for(const c of t.items)transcript.set(c,{progress:progress.includes(c),first:c===progress[0],final:c===final&&c!==t.assistants[0]&&!hasSummary,latest:t===turns.at(-1),heading:"Ход работы    "+muted+counts})
   }
   state.transcript=transcript
   const seen = new Set<object>();
@@ -107,10 +108,13 @@ export function styleChat(chat: any, state: any): void {
           const lines: readonly string[] = nativeRender.call(this, width);
           const text = lines.map(stripTerminalSequences).join("\n");
           const details = this.result?.details;
-          if(this.toolName==="task_graph"&&this.result?.isError){
+          if(["task_graph","team_execute","team_finish","team_review"].includes(this.toolName)&&this.result?.isError){
             const reason=this.result.content?.find((x:any)=>x.type==="text")?.text||""
+            let parsed
+            try{parsed=JSON.parse(reason)}catch{}
+            const hint=parsed?.blocked?.length?"Проверьте доступ ролей через /permissions":parsed?.error
             const limit=reason.match(/request\.(\w+): expected at most (\d+) characters/)
-            const msg=limit?"Поле "+limit[1]+" превышает лимит в "+limit[2]+" символов":clean(reason.split("\n")[0])||"Операция отклонена"
+            const msg=limit?"Поле "+limit[1]+" превышает лимит в "+limit[2]+" символов":clean(typeof hint==="string"?hint:reason.split("\n")[0])||"Операция отклонена"
             const fixed=context.state.calls.find((c:any)=>c.id===this.toolCallId)?.resolved
             if(fixed)return ["",pair(width,ink(gold)+"●  Граф  ·  "+msg,muted+"Повторная проверка пройдена","10111A")]
             return ["",pair(width,ink(red)+"!  Граф  ·  "+ink(white)+msg,muted+"/neo raw","241C28")]
@@ -125,7 +129,9 @@ export function styleChat(chat: any, state: any): void {
         const inner = Math.max(1, width - (segment?.progress?4:2));
         const lines: string[] = [...nativeRender.call(this, inner)];
         const nativeLines=[...lines];
-        const cacheKey=JSON.stringify([width,inner,role,segment?.progress,segment?.first,segment?.final,segment?.heading,context.state.fold,this.timestamp??this.lastMessage?.timestamp,essential]);
+        const inProgress=segment?.latest&&segment?.final&&(context.state.busy||queueActivity(context.state).pending||
+          context.state.tasks?.some((t:any)=>["active","waiting","verifying","ready"].includes(t.status)))
+        const cacheKey=JSON.stringify([inProgress,width,inner,role,segment?.progress,segment?.first,segment?.final,segment?.heading,context.state.fold,this.timestamp??this.lastMessage?.timestamp,essential]);
         if(cacheKey===cachedKey&&nativeLines.length===cachedNative.length&&nativeLines.every((line,i)=>line===cachedNative[i])&&cachedDecorated)return [...cachedDecorated];
         if(role==="assistant"&&this.lastMessage?.content?.some((t:any)=>t.type==="thinking")){
           for(let i=lines.length-1;i>=0;i--)if(/^Thinking(?:\.\.\.|…)$/.test(clean(lines[i])))lines.splice(i,1)
@@ -135,7 +141,7 @@ export function styleChat(chat: any, state: any): void {
         if (!lines.length) return [];
         const stamp = time(this.timestamp ?? this.lastMessage?.timestamp);
         const color = role === "user" ? cyan : purple;
-        const label = role === "user" ? "Ваш запрос" : segment?.final ? "✓ Итог" : "Ответ Pi";
+        const label = role === "user" ? "Ваш запрос" : inProgress ? "Ход работы" : segment?.final ? "✓ Итог" : "Ответ Pi";
         const bg=role==="user"?"192636":"10111A"
         const prefix = ink(bg,true)+color+"│"+reset
         const header=prefix+pair(width-1,color+label,muted+stamp,bg)

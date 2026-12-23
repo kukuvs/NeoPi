@@ -15,9 +15,9 @@ const signals=[
   ['tools',/утилит|скрипт|инструмент|tool-engineering|установ|автоматиз|cli\b/],
   ['development',/код[аеу]?(?:\s|$)|coder|debugg|разработ|рефактор|баг|исправ|python|javascript|typescript|\.py\b|\.ts\b/],
   ['verification',/провер|аудит|свер|тест|ревью|verify|review|accept|evidence|receipt|test[-_]/],
-  ['local-files',/файл|папк|каталог|прочита|запиши|сохрани|напиши|[a-z]:[\\/]|(?:^|\s)\/\w|\.md\b|\b(read|ls|find|grep|write|edit)\b/],
+  ['local-files',/файл|папк|каталог|диск|накопител|прочита|запиши|сохрани|напиши|[a-z]:[\\/]|(?:^|\s)\/\w|\.md\b|\b(read|ls|find|grep|write|edit|drive|storage)\b/],
   ['authorization',/права|разрешен|доступ|секрет|авторизац|удалить|отправ|публи|измен|запис|созда|запус|config|auth|secret|write|edit|execute|shell|bash/],
-  ['delegation',/subagent|task_graph|agent_catalog|делеги|исполнител|субагент|выполни|сделай|реализуй/]
+  ['delegation',/subagent|task_graph|agent_catalog|делеги|исполнител|субагент|агент[а-яё]*|команд[а-яё]*|выполни|сделай|реализуй/]
 ]
 const dependencies={
   kubernetes:['remote'],ssh:['remote'],remote:['authorization','capabilities','delegation','verification'],

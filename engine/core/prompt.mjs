@@ -125,7 +125,7 @@ export function compose({profile,role='coordinator',prompt='',previous='',tool='
   /(?:прочти|прочитай|открой|изучи|найди|\b(?:read|search|inspect)\b)/iu.test(input)?'read':'conversation'
  const data=readRules(profile),ctx={role,prompt,intent,previous,tool,operation:args?.operation,args,cwd}
  const scoped=data.rules.map(validate).filter(r=>scopeActive(r,ctx)),matched=scoped.filter(r=>active(r,ctx)),inherited=resolveInheritance(matched,data.rules.map(validate)).filter(r=>!r.activation.roles?.length||r.activation.roles.includes(role)),resolved=resolveConflicts(inherited)
- const actionIntent=!!tool||!!args?.operation||intent!=='explain'&&(intent!=='conversation'||/\b(?:do|make|create|write|edit|change|fix|implement|run|execute|send|publish|delete|deploy|check|review|verify|build|test)\b|сделай|создай|напиши|измени|исправ|реализуй|запусти|проверь|удали|отправь|опубликуй/iu.test([prompt,previous].join(' ')))
+ const actionIntent=!!tool||!!args?.operation||intent!=='explain'&&(intent!=='conversation'||/\b(?:do|make|create|write|edit|change|fix|implement|run|execute|send|publish|delete|deploy|check|review|verify|build|test)\b|\b(?:дай|поручи|назначь|попроси|проведи|выполни|сделай)\b|(?:глянут|посмотр|провер|изуч|найд|выясн|диагностир|проанализир|прочита|свер|оцени|исслед)[а-яё]*/iu.test([prompt,previous].join(' ')))
  const scopes=selectScopes({prompt:[prompt,previous].join('\n'),role,tool,args}),binding=authorize({role,action:'infer',target:'provided-data',scopes,includeProcedures:actionIntent})
  const coreText=binding.prompt
  const seen=new Set(),blocks=[],provenance=[],skipped=[]
@@ -137,4 +137,17 @@ export function compose({profile,role='coordinator',prompt='',previous='',tool='
  for(const r of resolved.rules){if(r.kind==='procedure'&&!actionIntent){skipped.push({id:r.id,reason:'procedure requires action intent'});continue}add(r.id,r.text,`${r.scope}:${r.id}`,r.estimate,'activation matched')}
  for(const [id,value] of resolved.removed)skipped.push({id,reason:value.reason})
  return {text:blocks.join('\n\n'),diagnostics:{mode:selectedMode,intent,procedures:actionIntent,scopes,selected:provenance,skipped,conflicts:[...resolved.removed].map(([id,x])=>({loser:id,winner:x.winner})),estimatedTokens:provenance.reduce((n,x)=>n+x.estimate,0),ruleCount:resolved.rules.length}}
+}
+
+// Safe inventory for the local /policies command. It intentionally returns
+// scope and rule metadata only, never instruction text or project paths.
+export function policyInventory(diagnostics){
+ assert(diagnostics&&Array.isArray(diagnostics.scopes)&&Array.isArray(diagnostics.selected),'Invalid policy diagnostics')
+ return {
+  coreScopes:[...diagnostics.scopes],
+  procedures:diagnostics.procedures===true,
+  personal:diagnostics.selected
+   .filter(x=>['global','project','role'].some(scope=>x.source.startsWith(scope+':')))
+   .map(x=>({scope:x.source.slice(0,x.source.indexOf(':')),id:x.id}))
+ }
 }

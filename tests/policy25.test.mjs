@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {compose,consentSuffix,saveRule,readMode,setMode,canDelegate} from '../engine/core/prompt.mjs'
+import {compose,consentSuffix,saveRule,readMode,setMode,canDelegate,policyInventory} from '../engine/core/prompt.mjs'
 
 test('prompt modes preserve mandatory policy and role layers with deterministic provenance',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'neopi-prompt25-'))
@@ -13,6 +13,35 @@ test('prompt modes preserve mandatory policy and role layers with deterministic 
   assert.match(out.text,/Задача ограничена/);assert.match(out.text,/Role layer/);assert.match(compose({profile:root,role:'coordinator',mode:'research'}).text,/подтверждённые сведения/)
   assert.deepEqual(out.diagnostics.selected.map(x=>x.id),['authorization','base','personal','role-rule'])
   assert.equal(compose({profile:root,role:'reader',tool:'write',mode:'balanced'}).diagnostics.ruleCount,0)
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
+})
+test('coordinator policy inventory reports applied core scopes and personal rule metadata only',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'neopi-prompt25-'))
+ try{
+  saveRule(root,{id:'private-rule',text:'Sensitive owner instruction text.',scope:'global',kind:'policy'})
+  const compiled=compose({profile:root,role:'coordinator',prompt:'Check this project file',cwd:path.join(root,'project'),mode:'balanced'})
+  const view=policyInventory(compiled.diagnostics)
+  assert.ok(view.coreScopes.includes('core'))
+  assert.deepEqual(view.personal,[{scope:'global',id:'private-rule'}])
+  assert.equal(view.procedures,true)
+  assert.doesNotMatch(JSON.stringify(view),/Sensitive owner instruction text|project/)
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
+})
+test('generic Russian delegated inspection requests activate matching core scopes and procedures',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'neopi-prompt25-'))
+ try{
+  for(const prompt of [
+   'дай агентам задание оценить занятое место на диске',
+   'поручи команде проверить, что занимает место на диске',
+   'попроси исполнителей выяснить, какие файлы занимают больше всего места'
+  ]){
+   const compiled=compose({profile:root,role:'coordinator',prompt,mode:'balanced'})
+   assert.equal(compiled.diagnostics.procedures,true,prompt)
+   assert.ok(compiled.diagnostics.scopes.includes('delegation'),prompt)
+   assert.ok(compiled.diagnostics.scopes.includes('local-files'),prompt)
+   assert.match(compiled.text,/\[delegation\]/u,prompt)
+   assert.match(compiled.text,/\[local-files\]/u,prompt)
+  }
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 })
 test('custom persistent consent suffix is stable, scoped and task independent',()=>{
@@ -36,13 +65,15 @@ test('inheritance and explicit conflicts resolve by priority with diagnostics',(
   assert.deepEqual(out.diagnostics.conflicts,[{loser:'low',winner:'high'}])
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 })
-test('consent includes applicable project rules without exposing project paths',()=>{
+test('consent includes project rules across roles and role rules only for their role without exposing paths',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'neopi-prompt25-')),project=path.join(root,'private-project-name')
  try{
-  fs.mkdirSync(project);saveRule(root,{id:'project-note',text:'Project guidance.',scope:'project',project,role:'reader'})
+  fs.mkdirSync(project);saveRule(root,{id:'project-note',text:'Project guidance.',scope:'project',project})
+  saveRule(root,{id:'reader-note',text:'Reader guidance.',scope:'role',role:'reader'})
   const suffix=consentSuffix({profile:root,role:'reader',cwd:project})
-  assert.match(suffix,/Project guidance/);assert.doesNotMatch(suffix,new RegExp(project.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')))
-  assert.equal(consentSuffix({profile:root,role:'other',cwd:project}),'')
+  assert.match(suffix,/Project guidance/);assert.match(suffix,/Reader guidance/);assert.doesNotMatch(suffix,new RegExp(project.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')))
+  const other=consentSuffix({profile:root,role:'other',cwd:project})
+  assert.match(other,/Project guidance/);assert.doesNotMatch(other,/Reader guidance/)
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 })
 test('procedure rules wait for an action and Personal mode disables delegation',()=>{

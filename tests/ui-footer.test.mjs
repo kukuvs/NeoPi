@@ -22,6 +22,12 @@ test("footer caches usage between renders and refreshes it after session usage e
   });
   t.after(() => hooks.deregister());
   const { installBottom } = await import(pathToFileURL(source).href + `?footer-test=${Date.now()}`);
+  const { memoryStatusLabel } = await import(pathToFileURL(source).href + `?footer-label-test=${Date.now()}`);
+  assert.equal(memoryStatusLabel("off"), "Память выкл");
+  assert.equal(memoryStatusLabel("needs-permission"), "Память: нужно согласие");
+  assert.equal(memoryStatusLabel("watching"), "Память: авто");
+  assert.equal(memoryStatusLabel("watching", 40), "П:авто");
+  assert.equal(memoryStatusLabel("unexpected"), "Память: ?");
   const listeners = new Map();
   let scans = 0;
   const firstUsage = { get input() { scans++; return 100; }, output: 20, cacheRead: 50, cacheWrite: 10, cost: { total: 0.25 } };
@@ -35,7 +41,11 @@ test("footer caches usage between renders and refreshes it after session usage e
   const pi = { on(event, callback) { listeners.set(event, callback); }, getThinkingLevel() { return ""; } };
   installBottom(pi, ctx, { tasks: [], calls: [], swarm: [] });
   const footer = footerFactory.current({ requestRender() {} }, {}, { getExtensionStatuses: () => new Map() });
-  footer.render(120);
+  const previousMemoryStatus = process.env.NEOPI_MEMORY_STATUS;
+  process.env.NEOPI_MEMORY_STATUS = "watching";
+  t.after(() => { if (previousMemoryStatus === undefined) delete process.env.NEOPI_MEMORY_STATUS; else process.env.NEOPI_MEMORY_STATUS = previousMemoryStatus; });
+  const firstRender = footer.render(120);
+  assert.match(firstRender.join("\n"), /Память: авто/);
   footer.render(120);
   assert.equal(reads, 2, "footer can retrieve current entries on each frame");
   assert.equal(scans, 2, "scroll renders reuse aggregated usage");
