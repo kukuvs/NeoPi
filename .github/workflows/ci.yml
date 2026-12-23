@@ -89,10 +89,11 @@ jobs:
           Pop-Location
           "NEOPI_TEST_NODE_MODULES=$PWD\.qa\deps\node_modules" >> $env:GITHUB_ENV
           "npm_config_offline=true" >> $env:GITHUB_ENV
+      - name: Initialize Windows PowerShell before timed process identity checks
+        run: powershell.exe -NoProfile -NonInteractive -Command 'Get-Process -Id $PID | Out-Null'
       - name: Node tests including Swarm
         if: matrix.stage == 'tests'
         run: |
-          powershell.exe -NoProfile -NonInteractive -Command 'Get-Process -Id $PID | Out-Null'
           node --test --test-concurrency=2 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.qa/tests.xml tests/*.test.mjs
           if ($LASTEXITCODE) { throw 'Test suite failed' }
           [xml]$result = Get-Content .qa/tests.xml -Raw
