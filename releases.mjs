@@ -8,14 +8,17 @@ import {join,dirname} from 'node:path'
 const repo='kukuvs/NeoPi'
 const limit=32*1024*1024
 export function newer(version,installed){
-  const parts=v=>{
-    assert(/^(0|[1-9]\d{0,7})(\.(0|[1-9]\d{0,7})){2}$/.test(v),'Invalid release version')
-    return v.split('.').map(Number)
+  const parse=v=>{
+    assert(typeof v==='string'&&/^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})(?:-(alpha|beta|rc)\.(0|[1-9]\d{0,7}))?$/.test(v),'Invalid release version')
+    const m=v.match(/^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/)
+    return [Number(m[1]),Number(m[2]),Number(m[3]),m[4]?({alpha:0,beta:1,rc:2}[m[4]]):3,m[5]?Number(m[5]):0]
   }
-  const a=parts(version), b=parts(installed)
-  for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i]
+  const a=parse(version),b=parse(installed)
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]>b[i]
   return false
 }
+function versionParts(v){newer(v,'0.0.0');const m=v.match(/^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?$/);return [Number(m[1]),Number(m[2]),Number(m[3]),m[4]?({alpha:0,beta:1,rc:2}[m[4]]):3,m[5]?Number(m[5]):0]}
+function compare(a,b){const x=versionParts(a),y=versionParts(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0}
 
 async function download(url,max,transport){
   const signal=AbortSignal.timeout(30000)
@@ -51,6 +54,22 @@ export async function latest(installed,transport=fetch){
   const url='https://github.com/'+repo+'/releases/download/'+info.tag_name+'/'+name
   const asset=info.assets.find(a=>a.name===name&&a.browser_download_url===url)
   assert(asset&&/^sha256:[0-9a-f]{64}$/.test(asset.digest)&&asset.size>0&&asset.size<=limit,'Missing release asset or SHA-256 digest')
+  return {version,url,digest:asset.digest,size:asset.size}
+}
+
+export async function latestPrerelease(installed,transport=fetch){
+  newer(installed,'0.0.0')
+  const releases=JSON.parse(await download('https://api.github.com/repos/'+repo+'/releases?per_page=100',4*1024*1024,transport))
+  assert(Array.isArray(releases),'Invalid GitHub release list')
+  const candidates=releases.filter(info=>info&&info.draft===false&&info.prerelease===true&&typeof info.tag_name==='string')
+    .map(info=>({info,version:info.tag_name.replace(/^v/, '')})).filter(x=>{
+      try{return /^v/.test(x.info.tag_name)&&x.version.includes('-')&&newer(x.version,installed)}catch{return false}
+    }).sort((a,b)=>compare(b.version,a.version))
+  const best=candidates[0];if(!best)return null
+  const {info,version}=best,name='NeoPi-'+version+'.zip'
+  const url='https://github.com/'+repo+'/releases/download/'+info.tag_name+'/'+name
+  const asset=info.assets.find(a=>a.name===name&&a.browser_download_url===url)
+  assert(asset&&/^sha256:[0-9a-f]{64}$/.test(asset.digest)&&asset.size>0&&asset.size<=limit,'Missing prerelease asset or SHA-256 digest')
   return {version,url,digest:asset.digest,size:asset.size}
 }
 

@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import {join,resolve} from 'node:path'
 import {createHash} from 'node:crypto'
 import {deflateRawSync,crc32} from 'node:zlib'
-import {latest,newer,unpack} from '../releases.mjs'
+import {latest,latestPrerelease,newer,unpack} from '../releases.mjs'
 import {onboard} from '../onboard.mjs'
 import {initNeoPiAdmin} from '../engine/extensions/neopi-admin.ts'
 
@@ -46,6 +46,7 @@ test('stable GitHub release checks version, host, digest, size and paths without
   const info=metadata(data)
   const mock=async()=>Response.json(info)
   assert.equal(await latest('2.2.0',mock),null)
+  assert.equal((await latest('2.2.0-rc.1',mock)).version,'2.2.0')
   const asset=await latest('2.1.0',mock)
   await assert.rejects(unpack(asset,dir,async()=>new Response('bad')),/digest/)
   await assert.rejects(unpack(asset,dir,async()=>Response.redirect('https://example.invalid/file')),/Untrusted/)
@@ -55,6 +56,15 @@ test('stable GitHub release checks version, host, digest, size and paths without
   assert.equal(JSON.parse(fs.readFileSync(join(dir,'engine/package.json'))).version,'2.2.0')
   info.assets[0].digest=null
   await assert.rejects(latest('2.1.0',mock),/Missing/)
+})
+test('latest prerelease selects the newest eligible tag and validates release asset metadata',async()=>{
+  const release=(version,{prerelease=true,draft=false,digest='sha256:'+'a'.repeat(64),url}={})=>({tag_name:'v'+version,prerelease,draft,assets:[{name:'NeoPi-'+version+'.zip',browser_download_url:url||`https://github.com/kukuvs/NeoPi/releases/download/v${version}/NeoPi-${version}.zip`,digest,size:123}]})
+  const entries=[release('3.0.0-alpha.9'),release('3.0.0-rc.1'),release('3.0.0-rc.2'),release('3.0.0-rc.3',{draft:true})]
+  const asset=await latestPrerelease('3.0.0-rc.1',async url=>{assert.equal(String(url),'https://api.github.com/repos/kukuvs/NeoPi/releases?per_page=100');return Response.json(entries)})
+  assert.equal(asset.version,'3.0.0-rc.2');assert.equal(asset.size,123);assert.match(asset.digest,/^sha256:[a-f0-9]{64}$/)
+  assert.equal(await latestPrerelease('3.0.0-rc.2',async()=>Response.json(entries)),null)
+  const bad=[release('3.0.0-rc.3',{url:'https://example.invalid/package.zip'})]
+  await assert.rejects(latestPrerelease('3.0.0-rc.1',async()=>Response.json(bad)),/Missing prerelease asset/)
 })
 test('onboarding preserves user pins, rejects stale approval and restores settings on doctor failure',async t=>{
   const profile=temp(t)

@@ -37,12 +37,13 @@ jobs:
         run: |
           node scripts/ci.mjs version
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-      - name: Require a new stable version from master
+      - name: Require a new version from its release branch
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          latest=''
+          if [[ "$GITHUB_REF_NAME" != *-* ]]; then latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name); fi
           node scripts/ci.mjs version "$GITHUB_REF_NAME" "$latest"
       - name: Check committed history for credentials
         run: |
@@ -209,10 +210,10 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   release:
-    name: Publish stable Windows release
+    name: Publish Windows release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: verified
-    concurrency: neopi-stable-release
+    concurrency: neopi-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -241,16 +242,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-          test "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -1)" = "$GITHUB_REF_NAME"
-          test "$latest" != "$GITHUB_REF_NAME"
+          if [[ "$VERSION" != *-* ]]; then
+            latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+            test "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -1)" = "$GITHUB_REF_NAME"
+            test "$latest" != "$GITHUB_REF_NAME"
+          fi
           gitref=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
           test "$gitref" = "$GITHUB_SHA"
           name="NeoPi-$VERSION.zip"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
-          gh release view "$GITHUB_REF_NAME" --json isDraft,assets | jq -e --arg name "$name" --arg digest "sha256:$SHA256" --arg checksum "sha256:$(sha256sum "dist/$name.sha256" | cut -d' ' -f1)" '
-            .isDraft and (.assets | length == 2) and
+          if [[ "$VERSION" == *-* ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
+          fi
+          gh release view "$GITHUB_REF_NAME" --json isDraft,isPrerelease,assets | jq -e --arg name "$name" --arg digest "sha256:$SHA256" --arg checksum "sha256:$(sha256sum "dist/$name.sha256" | cut -d' ' -f1)" --arg channel "$( [[ "$VERSION" == *-* ]] && echo true || echo false )" '
+            .isDraft and (.isPrerelease == ($channel == "true")) and (.assets | length == 2) and
             any(.assets[]; .name == $name and .digest == $digest) and
             any(.assets[]; .name == ($name + ".sha256") and .digest == $checksum)'
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          if [[ "$VERSION" == *-* ]]; then gh release edit "$GITHUB_REF_NAME" --draft=false; else gh release edit "$GITHUB_REF_NAME" --draft=false --latest; fi
           gh release view "$GITHUB_REF_NAME" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

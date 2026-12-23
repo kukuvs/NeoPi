@@ -13,9 +13,12 @@ const sha = data => createHash('sha256').update(data).digest('hex')
 export function validateVersion(version, tag, latest) {
   newer(version, '0.0.0') // Use exactly the version grammar accepted by pi update.
   if (tag !== undefined) assert.equal(tag, 'v' + version, 'Tag must match the package version')
-  if (latest !== undefined) assert(newer(version, latest.replace(/^v/, '')), 'The stable release must advance')
+  if (latest !== undefined && !version.includes('-')) assert(newer(version, latest.replace(/^v/, '')), 'The stable release must advance')
   return version
 }
+
+export function releaseChannel(version) { newer(version,'0.0.0'); return version.includes('-') ? 'prerelease' : 'stable' }
+export function validateTagBranch(version,branch) { const expected=releaseChannel(version)==='stable'?'master':'packages-v3';assert.equal(branch,expected,'Release tag must be on '+expected);return expected }
 
 function version() {
   const v = validateVersion(json('package.json').version)
@@ -74,7 +77,8 @@ if(import.meta.main){
     case 'version':
       validateVersion(version(),tag,latest)
       if(tag){
-        execFileSync('git',['merge-base','--is-ancestor','HEAD','origin/master'])
+        const branch=validateTagBranch(version(),releaseChannel(version())==='stable'?'master':'packages-v3')
+        execFileSync('git',['merge-base','--is-ancestor','HEAD','origin/'+branch])
         assert.equal(execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
           execFileSync('git',['rev-parse',tag+'^{commit}'],{encoding:'utf8'}).trim())
       }
