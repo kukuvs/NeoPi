@@ -1,5 +1,7 @@
 # Local connector permissions
 
+**RU** · [English](CONNECTORS.en.md)
+
 NeoPi connects shell, SSH, MCP and HTTPS through owner approved operations. A role cannot create, broaden or approve a grant. Each grant binds one role to one normalized operation using SHA-256. No match means deny. There is no `shell.full` grant.
 
 Run the commands from the selected NeoPi installation. The connector policy is stored in that profile's `connectors-policy.json`; it is separate from role instructions. First inspect the operation plan, then copy its hash into the allow command. For PowerShell, use a single quoted JSON string:

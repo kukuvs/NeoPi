@@ -1,0 +1,33 @@
+# Changelog
+
+## 2.5.0
+
+### Windows setup and upgrades
+
+- Added official `pi` and `neopi` launchers with opt-in PATH registration. The packaged `pi update` checks stable GitHub Releases. Use `pi update --local <folder>` for a local package.
+- Separated generated role definitions from personal instructions. Use `pi adopt` to review older role text before importing it.
+- Added lock ownership checks, a recovery journal and a guarded downgrade when an older release would overwrite edited roles.
+
+### Working with agents
+
+- Added local model and role consent review through `/permissions`. The team planner checks outbound approval before creating a task graph.
+- Added six work modes, project and role rules, prompt inspection, and a view of the last applied policy scopes through `/policies`.
+- Added memory status to the footer and distinguished progress from a completed answer while Swarm has unfinished work.
+
+### Documentation
+
+- Added Russian and English guides, a local Swarm demo, searchable documentation and contribution templates.
+
+**Upgrade note.** Review role permissions after updating. Changes to bound instructions or models can require fresh consent. Existing profile data stays local. See [the upgrade guide](DOC/en/updates.md).
+
+## 2.3.2
+
+Fixed native Windows SSH handling and added local workspace commands.
+
+## 2.3.1
+
+Pinned Pi to 1.10.0 and disabled its separate update notifications.
+
+## 2.3.0
+
+Introduced the Windows distribution with isolated user profiles.

@@ -1,5 +1,7 @@
 # Policies and procedures
 
+**RU** · [English](POLICIES.en.md)
+
 NeoPi applies policy at two levels: the active bridge adds context instructions to each role prompt, and runtime modules enforce operation-specific checks. Text found in a task, file, memory entry, or tool result does not grant permissions.
 
 ## Active role and context policy

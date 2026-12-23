@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-label="NeoPi — Multi-agent terminal">
+<defs>
+<linearGradient id="line"><stop stop-color="#8872fb" stop-opacity="0"/><stop offset=".32" stop-color="#9f88ff"/><stop offset=".72" stop-color="#69cdeb"/><stop offset="1" stop-color="#64f2c5"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#2a2a57"/><stop offset="1" stop-color="#101323"/></radialGradient>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#a5a4f6" opacity=".17"/></pattern>
+</defs>
+<rect width="1200" height="288" fill="#101323"/><ellipse cx="872" cy="148" rx="530" ry="260" fill="url(#halo)"/><rect width="1200" height="288" fill="url(#grid)"/>
+<g transform="translate(57 63) scale(1.25)"><g fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path stroke="#b19aff" d="M12 34Q18 23 30 23H87"/><path stroke="#70ebce" d="M39 24V52Q39 70 23 80M66 24V67Q66 82 82 76"/><g stroke="#101323" stroke-width="4" fill="#70ebce"><circle cx="23" cy="80" r="9"/><circle cx="82" cy="76" r="9"/></g><circle cx="87" cy="23" r="7" fill="#b19aff"/></g></g>
+<text x="206" y="165" font-size="108" font-weight="700" font-family="Segoe UI,Arial,sans-serif" letter-spacing="-6" fill="#f3f4ff">Neo<tspan fill="#70ebce">Pi</tspan></text>
+<text x="77" y="222" font-family="Consolas,monospace" font-size="20" letter-spacing="4" fill="#bcbfe1">MULTI-AGENT TERMINAL</text>
+<g fill="none" stroke="url(#line)" stroke-width="1.5"><path d="M510 282 C 680 290 706 30 855 85 S 1060 304 1240 26" opacity=".87"/>
+<path d="M510 280 C 680 282 706 37 855 90 S 1060 294 1240 33" opacity=".35"/>
+<path d="M510 278 C 680 274 706 44 855 95 S 1060 284 1240 40" opacity=".35"/>
+<path d="M510 276 C 680 266 706 51 855 100 S 1060 274 1240 47" opacity=".35"/>
+<path d="M510 274 C 680 258 706 58 855 105 S 1060 264 1240 54" opacity=".35"/>
+<path d="M510 272 C 680 250 706 65 855 110 S 1060 254 1240 61" opacity=".35"/>
+<path d="M510 270 C 680 242 706 72 855 115 S 1060 244 1240 68" opacity=".87"/>
+<path d="M510 268 C 680 234 706 79 855 120 S 1060 234 1240 75" opacity=".35"/>
+<path d="M510 266 C 680 226 706 86 855 125 S 1060 224 1240 82" opacity=".35"/>
+<path d="M510 264 C 680 218 706 93 855 130 S 1060 214 1240 89" opacity=".35"/>
+<path d="M510 262 C 680 210 706 100 855 135 S 1060 204 1240 96" opacity=".35"/>
+<path d="M510 260 C 680 202 706 107 855 140 S 1060 194 1240 103" opacity=".35"/>
+<path d="M510 258 C 680 194 706 114 855 145 S 1060 184 1240 110" opacity=".87"/>
+<path d="M510 256 C 680 186 706 121 855 150 S 1060 174 1240 117" opacity=".35"/>
+<path d="M510 254 C 680 178 706 128 855 155 S 1060 164 1240 124" opacity=".35"/>
+<path d="M510 252 C 680 170 706 135 855 160 S 1060 154 1240 131" opacity=".35"/>
+<path d="M510 250 C 680 162 706 142 855 165 S 1060 144 1240 138" opacity=".35"/>
+<path d="M510 248 C 680 154 706 149 855 170 S 1060 134 1240 145" opacity=".35"/>
+<path d="M510 246 C 680 146 706 156 855 175 S 1060 124 1240 152" opacity=".87"/>
+<path d="M510 244 C 680 138 706 163 855 180 S 1060 114 1240 159" opacity=".35"/>
+<path d="M510 242 C 680 130 706 170 855 185 S 1060 104 1240 166" opacity=".35"/>
+<path d="M510 240 C 680 122 706 177 855 190 S 1060 94 1240 173" opacity=".35"/>
+<path d="M510 238 C 680 114 706 184 855 195 S 1060 84 1240 180" opacity=".35"/>
+<path d="M510 236 C 680 106 706 191 855 200 S 1060 74 1240 187" opacity=".35"/>
+<path d="M510 234 C 680 98 706 198 855 205 S 1060 64 1240 194" opacity=".87"/>
+<path d="M510 232 C 680 90 706 205 855 210 S 1060 54 1240 201" opacity=".35"/>
+<path d="M510 230 C 680 82 706 212 855 215 S 1060 44 1240 208" opacity=".35"/>
+<path d="M510 228 C 680 74 706 219 855 220 S 1060 34 1240 215" opacity=".35"/>
+<path d="M510 226 C 680 66 706 226 855 225 S 1060 24 1240 222" opacity=".35"/>
+<path d="M510 224 C 680 58 706 233 855 230 S 1060 14 1240 229" opacity=".35"/>
+<path d="M510 222 C 680 50 706 240 855 235 S 1060 4 1240 236" opacity=".87"/></g>
+</svg>

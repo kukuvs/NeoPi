@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible problem with NeoPi
+title: "[Bug]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: Do not include credentials, private profile data, or sensitive logs. Redact local paths and identifiers.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the observed behavior and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the relevant command and safe, minimal steps.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include relevant versions and setup details. Do not include secrets or personal paths.
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Safe output or screenshots
+      description: Redact secrets, tokens, private data, and local paths before sharing.
+    validations:
+      required: false

@@ -1,0 +1,7 @@
+{
+  "name": "neopi-docs-site",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "markdown-it": "^14.1.0" }
+}

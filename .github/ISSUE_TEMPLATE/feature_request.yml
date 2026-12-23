@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement to NeoPi
+title: "[Feature]: "
+labels: []
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What user need or limitation should this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the outcome you would like.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional alternatives or constraints.
+    validations:
+      required: false
+  - type: markdown
+    attributes:
+      value: Do not include credentials or private profile data. Requests involving permissions or external operations should explain the required owner consent and scope.

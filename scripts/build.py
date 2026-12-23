@@ -32,6 +32,8 @@ def main() -> None:
     actual = [p.relative_to(ROOT).as_posix() for p in ROOT.joinpath("engine").rglob("*") if p.is_file()]
     actual += [name for name in ("neopi.mjs", "onboard.mjs", "releases.mjs", "privacy.mjs", "migration.mjs", "compatibility.mjs", "Setup.cmd", "NeoPi.cmd", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "AGENTS.md", "ADMIN.md", "CONNECTORS.md", "POLICIES.md", "GUIDE.md") if (ROOT / name).is_file()]
     actual += [p.relative_to(ROOT).as_posix() for p in (ROOT / "DOC").rglob("*.md") if p.is_file()]
+    docs = ['AGENTS.en.md', 'ADMIN.en.md', 'CONNECTORS.en.md', 'GUIDE.en.md', 'POLICIES.en.md', 'README.en.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'assets/banner.svg', 'assets/logo.svg', 'assets/swarm.gif', 'assets/detail.png', 'assets/tasks.png']
+    actual += [name for name in docs if (ROOT / name).is_file()]
     actual.sort()
     if actual != expected:
         raise SystemExit("Payload differs from payload.txt\nMissing: " + repr(sorted(set(expected)-set(actual))) + "\nUnexpected: " + repr(sorted(set(actual)-set(expected))))

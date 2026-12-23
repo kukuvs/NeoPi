@@ -1,6 +1,6 @@
 <div align="center">
 
-# π · NeoPi
+![NeoPi](assets/banner.svg)
 
 **Команда ИИ-агентов в вашем терминале**
 
@@ -10,6 +10,8 @@
 <kbd>Windows</kbd> &nbsp; <kbd>Node.js 24+</kbd> &nbsp; <kbd>Pi 1.10.0</kbd> &nbsp; <kbd>MIT</kbd>
 
 [Быстрый старт](#start) · [Документация](DOC/README.md) · [Частые проблемы](DOC/troubleshooting.md) · [Релизы](https://github.com/kukuvs/NeoPi/releases)
+
+[English](README.en.md) · **Русский**
 
 </div>
 
@@ -28,12 +30,15 @@
 
 Это пример распределения работы. Для простого вопроса координатор может ответить сам. Для регулярных задач вы можете [создать свою команду в диалоге](DOC/teams.md).
 
+![Swarm · Alpha & Beta](assets/swarm.gif)
+
+Два локальных процесса параллельно считают годовую стоимость, третий сверяет разницу. JS-анимация воспроизводит события планировщика в замедленном темпе. Модели в демонстрации не участвовали. [Посмотреть боковую панель и итог](DOC/teams.md)
+
 <a id="start"></a>
 
 ## Быстрый старт
 
-> [!NOTE]
-> Эта документация описывает **кандидат 2.5.0**. Он ещё не опубликован. В [GitHub Releases](https://github.com/kukuvs/NeoPi/releases) может быть более ранняя версия со своими инструкциями.
+Скачайте [NeoPi 2.5.0 для Windows](https://github.com/kukuvs/NeoPi/releases/download/v2.5.0/NeoPi-2.5.0.zip). В разделе Assets выбирайте готовый ZIP.
 
 1. Установите [Node.js 24+](https://nodejs.org/) с npm. Распакуйте пакет и откройте папку с `Setup.cmd`.
 2. Запустите `Setup.cmd`. Пройдите настройку и выберите `Y`, если хотите запускать NeoPi командой `pi`.
@@ -56,3 +61,6 @@
 ---
 
 [Все руководства](DOC/README.md) · [Команды](DOC/commands.md) · [Сообщить о проблеме](https://github.com/kukuvs/NeoPi/issues) · [MIT](LICENSE) · [Swarm](engine/swarm/LICENSE) · [Сторонние компоненты](THIRD_PARTY_NOTICES.md)
+
+
+[Изменения](CHANGELOG.md) · [Участие в проекте](CONTRIBUTING.md) · [Безопасность](SECURITY.md)

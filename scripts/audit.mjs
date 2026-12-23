@@ -1,7 +1,14 @@
+import { createHash } from 'node:crypto'
 // Offline preflight for a source tree or unpacked release. No shell, network,
 // gitignore, user config or runtime imports. Never print matching content.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+
+const reviewedMedia = new Map([
+  ['assets/swarm.gif', '948e1868ff2cf23acff9ffba1acd5092ed35a82259783f6e6e00e7594faf4517'],
+  ['assets/detail.png', 'bf110d4c0b8dd6a830413a2d3d91191ad8f9f7602eafc256c5630761bacb857a'],
+  ['assets/tasks.png', 'de09a4bd49ee5914fa615d7c75604e543c83a8de2fe99f372c1223a938d0cc91'],
+])
 
 const excludedRoots = new Set(['.git', 'node_modules', 'dist', '.qa'])
 const forbidden = [
@@ -48,6 +55,12 @@ export function audit(root) {
     }
     if (!stat.isFile() || stat.nlink !== 1) return reject('special file or hard link')
     if (stat.size > 4 * 1024 * 1024) return reject('oversized source file')
+    if (reviewedMedia.has(relative)) {
+      const digest = createHash('sha256').update(readFileSync(path)).digest('hex')
+      if (digest !== reviewedMedia.get(relative)) return reject('unreviewed media change')
+      files++
+      return
+    }
     let body
     try {
       body = new TextDecoder('utf-8', {fatal:true}).decode(readFileSync(path))

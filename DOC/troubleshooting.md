@@ -1,4 +1,4 @@
-[Документация](README.md) / Помощь
+[Документация](README.md) / Помощь · [English](en/troubleshooting.md)
 
 # Частые проблемы
 

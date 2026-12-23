@@ -1,4 +1,4 @@
-[Документация](README.md) / Настройка
+[Документация](README.md) / Настройка · [English](en/customization.md)
 
 # Что запомнит NeoPi
 
