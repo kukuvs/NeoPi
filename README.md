@@ -38,7 +38,7 @@
 
 ## Быстрый старт
 
-Скачайте [NeoPi 2.5.0 для Windows](https://github.com/kukuvs/NeoPi/releases/download/v2.5.0/NeoPi-2.5.0.zip). В разделе Assets выбирайте готовый ZIP.
+Скачайте [NeoPi 2.5.1 для Windows](https://github.com/kukuvs/NeoPi/releases/download/v2.5.1/NeoPi-2.5.1.zip). В разделе Assets выбирайте готовый ZIP.
 
 1. Установите [Node.js 24+](https://nodejs.org/) с npm. Распакуйте пакет и откройте папку с `Setup.cmd`.
 2. Запустите `Setup.cmd`. Пройдите настройку и выберите `Y`, если хотите запускать NeoPi командой `pi`.

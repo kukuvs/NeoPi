@@ -21,11 +21,16 @@ function critical(home,fn){
   const db=new DatabaseSync(dbFile);try{db.exec('PRAGMA busy_timeout=10000; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');const result=fn();db.exec('COMMIT');return result}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}finally{db.close()}
 }
 function assertSafeDir(home,dir){let p=home;for(const part of path.relative(home,dir).split(path.sep).filter(Boolean)){p=path.join(p,part);if(fs.existsSync(p)&&(!fs.lstatSync(p).isDirectory()||fs.lstatSync(p).isSymbolicLink()))throw Error('Unsafe lifecycle directory')}}
+// Windows PowerShell cold start may take several seconds on a fresh machine.
+// Only our own creation time is immutable for the lifetime of this process.
+let ownWindowsStart
 function identity(pid){
   if(process.platform==='win32'){
+    if(pid===process.pid && ownWindowsStart)return {state:'alive',id:ownWindowsStart}
     const shell=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
-    const r=spawnSync(shell,['-NoProfile','-NonInteractive','-Command',`try {$p=Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if($null -eq $p){exit 2}; $p.StartTime.ToUniversalTime().Ticks; exit 0} catch { exit 3 }`],{encoding:'utf8',windowsHide:true,timeout:3000})
+    const r=spawnSync(shell,['-NoLogo','-NoProfile','-NonInteractive','-Command',`try {$p=Get-Process -Id ${Number(pid)} -ErrorAction Stop; $p.StartTime.ToUniversalTime().Ticks; exit 0} catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId,*'){exit 2}; exit 3 }`],{encoding:'utf8',windowsHide:true,timeout:15000})
     if(r.error||![0,2].includes(r.status)||r.status===0&&!/^\d+$/.test(r.stdout.trim()))return {state:'unknown'}
+    if(pid===process.pid && r.status===0)ownWindowsStart=r.stdout.trim()
     return r.status===0?{state:'alive',id:r.stdout.trim()}:{state:'dead'}
   }
   if(pid===process.pid)return {state:'alive',id:OWN_START}

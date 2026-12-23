@@ -2,7 +2,7 @@
 
 # NeoPi documentation
 
-**2.5.0 · Windows**
+**2.5.1 · Windows**
 Choose a guide for your task. The unpacked package is enough to follow user guides; source and tests are for development.
 
 ### First 10 minutes

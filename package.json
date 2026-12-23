@@ -1,7 +1,7 @@
 {
   "name": "neopi-installer",
   "private": true,
-  "version": "2.5.0",
+  "version": "2.5.1",
   "engines": {"node": ">=24"},
   "scripts": {
     "setup": "node neopi.mjs install",

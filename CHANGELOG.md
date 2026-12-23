@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.1
+
+### Windows startup
+
+- Allow up to 15 seconds for a cold Windows PowerShell process check. Reuse the current process creation time within the same NeoPi process.
+- Keep the lock intact when the owner cannot be verified. Other process IDs are checked on every lookup.
+- Run Windows acceptance without preloading PowerShell.
+
 ## 2.5.0
 
 ### Windows setup and upgrades
