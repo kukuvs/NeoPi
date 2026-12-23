@@ -30,6 +30,7 @@ test('changes require local confirmation and never reveal operation paths', asyn
 })
 test('unsupported file operations and permission grants cannot be sent', async t => {
   const {invoke,calls}=setup(t),ctx={hasUI:true,ui:{confirm:async()=>true}}
-  for(const action of ['import','export','install','allow']) assert.equal((await invoke({action,id:'reviewer',source:'C:\\private'},ctx)).ok,false)
+  for(const action of ['import','export','install','allow']) assert.equal((await invoke({action,id:'reviewer',source:'untrusted-input'},ctx)).ok,false)
   assert.equal(calls.length,0)
 })
+

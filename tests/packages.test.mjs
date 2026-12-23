@@ -53,9 +53,9 @@ test('shared skills are loaded and resource changes invalidate digest', t => {
 });
 test('rejects invalid identity, control characters, and accepts dotted dependencies', t => {
   const {dir,manifest} = fixture(t);
-  manifest.tools.required = ['workspace.read','work_db'];
+  manifest.tools.required = ['workspace.read','demo_store'];
   fs.writeFileSync(path.join(dir,'agent.yaml'), JSON.stringify(manifest));
-  assert.deepEqual(readPackage(dir).tools.required, ['workspace.read','work_db']);
+  assert.deepEqual(readPackage(dir).tools.required, ['workspace.read','demo_store']);
   manifest.description = 'bad\u0000text';
   fs.writeFileSync(path.join(dir,'agent.yaml'), JSON.stringify(manifest));
   assert.throws(() => readPackage(dir));
@@ -73,3 +73,4 @@ test('effectivePackage addresses only a valid single package',t=>{
  for (const id of ['../demo','CON','con','a/b','a\\b','']) assert.equal(effectivePackage(root,id),undefined)
  assert.equal(effectivePackage(root,'missing'),undefined)
 })
+
