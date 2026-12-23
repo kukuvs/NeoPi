@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 
 const hash=s=>createHash('sha256').update(s).digest('hex')
 const json=x=>JSON.stringify(x,null,2)+'\n'
-import {capabilityIds,effectiveCapabilities} from '../capabilities.mjs'
+import {capabilityIds,effectiveCapabilities} from '../engine/capabilities.mjs'
 const allowed=new Set(capabilityIds)
 function grants(profileDir,role,requests){
  const file=join(profileDir,'agents','legacy','permissions.json')

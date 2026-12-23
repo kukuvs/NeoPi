@@ -13,8 +13,8 @@ function registry(profile: string) {
   const data = JSON.parse(readFileSync(join(roleRoot(join(profile, 'agent')), 'registry.json'), 'utf8'))
   if (!Array.isArray(data)) throw Error('Registry is unavailable')
   return data.filter((x: any) => x && typeof x.id === 'string' && idPattern.test(x.id)).map((x: any) => ({
-    id: x.id, status: safeText(x.status), model: safeText(x.model), tools: list(x.tools),
-    missing: Array.isArray(x.missing) ? list(x.missing) : { tools: list(x.missing?.tools), skills: list(x.missing?.skills), mcp: list(x.missing?.mcp) },
+    id: x.id, status: safeText(x.status), model: typeof x.model==='string'&&/^[\w.:-]+\/[\w.:-]+$/.test(x.model)?x.model:'', tools: list(x.tools),
+    missing: Array.isArray(x.missing) ? list(x.missing) : Object.fromEntries(['required','optional'].map(k=>[k,{tools:list(x.missing?.[k]?.tools),skills:list(x.missing?.[k]?.skills),mcp:list(x.missing?.[k]?.mcp)}])),
     description: safeText(x.description),
   }))
 }

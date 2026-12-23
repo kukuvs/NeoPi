@@ -86,7 +86,10 @@ export function managePackage(profile, args = []) {
       }
       case 'export': {
         if(!found) throw Error('Package not found'); if(found.status==='INVALID') throw Error('Cannot export a conflicting package'); const dest=o.destination??o._[1]; if(!dest||!path.isAbsolute(dest)) throw Error('Destination must be absolute');
-        const realParent=path.resolve(path.dirname(dest)); safeMkdir(realParent); const resolved=path.join(realParent,id);
+        const realParent=path.resolve(dest)
+        const rel=path.relative(found.dir,realParent)
+        if(!rel||(!rel.startsWith('..'+path.sep)&&rel!=='..'&&!path.isAbsolute(rel)))throw Error('Destination inside package')
+        safeMkdir(realParent); const resolved=path.join(realParent,id);
         if(fs.existsSync(resolved)) throw Error('Destination already exists'); atomicInstall(found.dir,resolved,id); return json(true,{id,path:resolved});
       }
       case 'edit': {

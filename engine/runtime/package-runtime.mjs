@@ -58,7 +58,17 @@ function projectedPackagesCached(profile){return projections??=new Map(projected
 export function renderPackages(profile,output,config,defaults,grants){
  projections=undefined
  const rows=[],pins={}
- const write=(file,value)=>fs.writeFileSync(join(output,file),typeof value==='string'?value:JSON.stringify(value,null,2)+'\n',{flag:'wx'})
+ const write=(file,value)=>{
+  const destination=join(output,file)
+  const data=typeof value==='string'?value:JSON.stringify(value,null,2)+'\n'
+  // Doctor and RPC smoke share a fresh probe. Never replace a differing file.
+  if(fs.existsSync(destination)){
+   const st=fs.lstatSync(destination)
+   assert(st.isFile()&&st.nlink===1&&fs.realpathSync.native(destination)===destination&&fs.readFileSync(destination,'utf8')===data,'Conflicting agent output')
+   return
+  }
+  fs.writeFileSync(destination,data,{flag:'wx'})
+ }
  for(const p of available(profile)){
   const id=p.id
   if(p.status==='INVALID'){rows.push({id,status:'INVALID'});continue}

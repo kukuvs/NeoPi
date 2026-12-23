@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto'
 import {registerHooks} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {parseLegacy} from '../engine/legacy.mjs'
-import {initLegacyRoles,roleInstructions} from '../engine/runtime/legacy-roles.mjs'
+import {initLegacyRoles,roleInstructions} from './previous-roles.fixture.mjs'
 
 test('parses inert role text and retains model, thinking, and personal instructions',()=>{
   const result=parseLegacy('---\nname: Senior Reviewer\nmodel: openai/gpt-4.1\nthinking: high\ntools: [read, bash]\n---\nReview carefully.')
