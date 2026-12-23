@@ -26,3 +26,12 @@ test('worker receipts recover trusted instructions before outbound validation',(
  assert.equal(event.instructions,'base')
  assert.equal(inspectOutbound(withSessionInstructions({input:[],metadata:'Bearer '+'x'.repeat(32)},block)).ok,false)
 })
+test('developer tool frames are not messages and do not duplicate or mask policy',()=>{
+ const block='[NEOPI_STUDIO]\npolicy'
+ const tools={type:'additional_tools',role:'developer',tools:[]}
+ const payload={input:[tools,{role:'developer',content:[{type:'input_text',text:block}]}]}
+ assert.equal(withSessionInstructions(payload,block),payload)
+ const missing={input:[tools,{role:'user',content:block}]}
+ assert.equal(withSessionInstructions(missing,block).instructions,block)
+ assert.equal(withSessionInstructions({messages:[{role:'developer'}]},block).messages[0].content,block)
+})

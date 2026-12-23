@@ -126,11 +126,20 @@ export function withSessionInstructions(payload,block){
   for(const key of ['input','messages']){
     if(!Array.isArray(payload[key]))continue
     const entries=payload[key]
-    const first=entries[0]
-    const dev=['system','developer'].includes(first?.role)
-    if(dev&&JSON.stringify(first.content).includes(JSON.stringify(block).slice(1,-1)))return payload
+    // Pi can emit developer additional_tools frames before the actual policy.
+    let index=0
+    while(entries[index]?.type==='additional_tools'&&entries[index].role==='developer')index++
+    const first=entries[index]
+    const dev=['system','developer'].includes(first?.role)&&(!first.type||first.type==='message')
+    if(dev){
+      const parts=Array.isArray(first.content)?first.content:[first.content]
+      if(parts.some(part=>{
+        const text=typeof part==='string'?part:['text','input_text'].includes(part?.type)?part.text:null
+        return typeof text==='string'&&text.includes(block)
+      }))return payload
+    }
     if(key==='input'&&!dev)return {...payload,instructions:block}
-    return {...payload,[key]:[{role:dev?first.role:'system',content:block},...entries]}
+    return {...payload,[key]:[...entries.slice(0,index),{role:dev?first.role:'system',content:block},...entries.slice(index)]}
   }
   throw Error('Missing NeoPi instructions')
 }
