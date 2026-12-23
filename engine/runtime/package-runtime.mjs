@@ -5,7 +5,8 @@ import {discoverPackages,resolvePackage,presentSkills,resourceDigest,loadContext
 import {projectedPackages} from './package-migration.mjs'
 import {legacyRoleAccess} from './import-grants.mjs'
 import {packageGrants} from './package-grants.mjs'
-import {modelPin} from '../profile.mjs'
+import {bindInstructions,isOutboundAllowed,resolveOutboundInstructions} from '../outbound.mjs'
+import {modelPin,profileInstructions} from '../profile.mjs'
 import {connectorRoleBindings} from './connectors.mjs'
 import {studio,instructions} from './studio.mjs'
 
@@ -69,7 +70,7 @@ export function renderPackages(profile,output,config,defaults,grants){
   const requested=[...p.tools.required,...p.tools.optional]
   const inherited=importAccess(profile,p,state), own=p.dir?packageGrants(profile,p):{capabilities:[],paths:[]}
   const paths=[...new Set([...own.paths,...inherited.paths])]
-  const capabilities=[...new Set([...own.capabilities,...inherited.capabilities])].filter(c=>map[c]&&requested.some(t=>map[c].includes(t))&&(!['workspace.write','workspace.edit'].includes(c)||paths.length))
+  const capabilities=[...new Set([...own.capabilities,...inherited.capabilities])].filter(c=>map[c]&&c!=='git.read'&&requested.some(t=>t===c||map[c].includes(t))&&(!['workspace.write','workspace.edit'].includes(c)||paths.length))
   const ops=connectorRoleBindings(id,grants)
   const tools=capabilities.map(c=>map[c][1])
   if(id==='mini-analyst'&&config.contextMode)tools.push('ctx_execute','ctx_search')
@@ -78,13 +79,21 @@ export function renderPackages(profile,output,config,defaults,grants){
   const ctx=tools.includes('ctx_search')
   const extensions=ctx?[join(process.env.NEOPI_BRIDGE,'..','selective.ts').replaceAll('\\','/')]:[]
   const skills=p.dir?presentSkills(p,profile):[]
-  const resolved=resolvePackage(p,profile,{model,consent:true,tools:[...tools,...capabilities.map(c=>map[c][0]),...ops.entries.map(e=>e.connector),...(id==='coordinator'?requested:[])],skills,mcp:ops.entries.filter(e=>e.connector==='mcp').map(e=>e.server).filter(Boolean),disabled:state.disabled,quarantined:state.quarantined})
+  const resolved=resolvePackage(p,profile,{model,consent:true,tools:[...tools,...capabilities,...capabilities.map(c=>map[c][0]),...ops.entries.map(e=>e.connector),...(id==='coordinator'?requested:[])],skills,mcp:ops.entries.filter(e=>e.connector==='mcp').map(e=>e.server).filter(Boolean),disabled:state.disabled,quarantined:state.quarantined})
   const row={id,previousId,origin:p.origin,description:p.description,version:p.version,thinking,tools:[...new Set(tools)],skills,requested,...resolved}
   rows.push(row)
   if(!['READY','DEGRADED'].includes(resolved.status)){assert(!isService,'Unavailable service package');continue}
-  if(isService)continue
+  const [provider,modelId]=model.split('/')
+  const authorized=text=>isOutboundAllowed({},{profile,role:id,instructions:text,provider,model:modelId}).ok
+  if(isService){
+   if(!authorized(resolveOutboundInstructions(profile,id)))row.status='PENDING_APPROVAL'
+   continue
+  }
   const scope=ops.tools.length?'Use only individually approved connector operations. No broader commands or destinations.':'No network access, unlisted tools or direct writes.'
   const body=[p.instructions.trim(),...(ctx&&id==='mini-analyst'?['Context Mode is limited to analysis of explicitly assigned local files in the work folder.']:[]),scope].join('\n')
+  const personal=profileInstructions(profile,id,true).trim()
+  const text=(p.origin==='studio'?p.instructions:body)+(personal?'\n[Personal instructions within role policy]\n'+personal:'')
+  if(!authorized(bindInstructions(profile,id,text)))row.status='PENDING_APPROVAL'
   const purpose=p.description, actual=row.tools.length?row.tools:['none']
   const definition=['---','name: '+id,'description: '+JSON.stringify(purpose),'model: '+model,'thinking: '+thinking,
    'allowed-models: '+model,'allow-model-override: false','tools: '+actual.join(', '),
@@ -103,4 +112,3 @@ export function renderPackages(profile,output,config,defaults,grants){
  write('registry.json',rows)
  return {rows,pins}
 }
-

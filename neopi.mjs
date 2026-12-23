@@ -132,7 +132,7 @@ function inventory(dir,installed=false){
       assert(!entry.isSymbolicLink()&&!/[\\:\r\n]/.test(entry.name),'Unexpected link or path: '+name)
       if(installed&&(name==='checksums.json'||name==='node_modules'))continue
       if(entry.isDirectory()){walk(name+'/');continue}
-      assert(entry.isFile()&&/(\.(ts|mjs|json|cs|py)|^swarm\/LICENSE)$/.test(name),'Unexpected payload: '+name)
+      assert(entry.isFile()&&/(\.(ts|mjs|json|cs|py)|^agents\/[a-z][a-z0-9-]{0,47}\/(?:agent\.yaml|INSTRUCTIONS\.md)|^swarm\/LICENSE)$/.test(name),'Unexpected payload: '+name)
       const file=join(dir,name)
       assert(fs.lstatSync(file).nlink===1,'Unexpected hard link')
       out[name]=hash(fs.readFileSync(file))

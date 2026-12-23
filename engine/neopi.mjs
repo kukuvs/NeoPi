@@ -118,6 +118,7 @@ if(action==='context'){
 assert.equal(typeof config.contextMode,'boolean')
 save(join(agent,'settings.json'),json({defaultProvider:'openai',defaultModel:'gpt-6.1-sol',defaultThinkingLevel:'medium',packages:[],extensions:[]}))
 save(join(agent,'context-fold.json'),json({foldAt:0.45,coldFoldAt:0.45,tail:20000,foldStep:0.12,budgetFraction:0.75,budgetCap:200000,compact:'native'}))
+profileInstructions(local,'coordinator',true)
 const {rows,pins}=materialize(agent,output=>renderPackages(local,output,config,{...basePins,
   coordinator:{model:config.coordinatorModel??'openai/gpt-6.1-sol',thinking:'medium'},
   'memory-editor':{model:process.env.NEOPI_MEMORY_MODEL,thinking:'off'}},connectorPolicy?.grants??[]))
@@ -126,11 +127,6 @@ const workers=Object.keys(pins)
 for(const name of ['coordinator',...workers])profileInstructions(local,name,true)
 process.env.NEOPI_STUDIO_PINS=JSON.stringify(pins)
 process.env.NEOPI_STUDIO_ROLES=JSON.stringify(['coordinator',...workers])
-for(const row of rows){
- if(!['READY','DEGRADED'].includes(row.status))continue
- const [provider,model]=row.model.split('/')
- if(!isOutboundAllowed({}, {profile:local,role:row.id,instructions:resolveOutboundInstructions(local,row.id),provider,model}).ok)row.status='PENDING_APPROVAL'
-}
 if(action==='agent'){console.log(json(rows));process.exit(0)}
 const {getEffectiveAgentDefinitions}=await import('./swarm/src/agents/definitions.ts')
 const {getCapabilityCatalog}=await import('./swarm/src/agents/capability-catalog.ts')

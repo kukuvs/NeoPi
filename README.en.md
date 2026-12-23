@@ -54,6 +54,7 @@ If another command already uses `pi`, choose `N` and run `node neopi.mjs start` 
 | Control access to files and models | [Data and permissions](DOC/en/privacy.md) |
 | Migrate agents from standard Pi | [Migration](DOC/en/migration.md) |
 | Update the engine or restore the previous version | [Update and rollback](DOC/en/updates.md) |
+| Read about agent packages and the NeoPi 3.0 RC | [Russian guide](DOC/agent-packages.md) |
 | Understand the code and make changes | [Architecture](DOC/en/architecture.md) · [Development](DOC/en/development.md) |
 
 ---
