@@ -8,7 +8,96 @@ import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
 
 const root=fs.realpathSync.native(import.meta.dirname)
-const cliArgs=process.argv.slice(2)
+// Kept in the fixed bootstrap set understood by the 2.3 updater.
+import path from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
+
+const LOCK='running.lock', JOURNAL='.lifecycle/transaction.json', BACKUPS='.lifecycle/backups'
+const FILES=new Set(['active.json','neopi.mjs','NeoPi.cmd','migration.mjs','compatibility.mjs','privacy.mjs','onboard.mjs','releases.mjs','bin/pi.cmd','bin/neopi.cmd'])
+const OWN_START=`${process.pid}:${Math.floor(Date.now()/1000-process.uptime())}`
+const digest=data=>createHash('sha256').update(data).digest('hex')
+function critical(home,fn){
+  const dir=path.join(home,'.lifecycle');fs.mkdirSync(dir,{recursive:true});assertSafeDir(home,dir);const dbFile=path.join(dir,'lock.sqlite');if(fs.existsSync(dbFile)&&(!fs.lstatSync(dbFile).isFile()||fs.lstatSync(dbFile).isSymbolicLink()||fs.lstatSync(dbFile).nlink!==1))throw Error('Unsafe lifecycle lock database')
+  const db=new DatabaseSync(dbFile);try{db.exec('PRAGMA busy_timeout=10000; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');const result=fn();db.exec('COMMIT');return result}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}finally{db.close()}
+}
+function assertSafeDir(home,dir){let p=home;for(const part of path.relative(home,dir).split(path.sep).filter(Boolean)){p=path.join(p,part);if(fs.existsSync(p)&&(!fs.lstatSync(p).isDirectory()||fs.lstatSync(p).isSymbolicLink()))throw Error('Unsafe lifecycle directory')}}
+function identity(pid){
+  if(process.platform==='win32'){
+    const shell=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe')
+    const r=spawnSync(shell,['-NoProfile','-NonInteractive','-Command',`try {$p=Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if($null -eq $p){exit 2}; $p.StartTime.ToUniversalTime().Ticks; exit 0} catch { exit 3 }`],{encoding:'utf8',windowsHide:true,timeout:3000})
+    if(r.error||![0,2].includes(r.status)||r.status===0&&!/^\d+$/.test(r.stdout.trim()))return {state:'unknown'}
+    return r.status===0?{state:'alive',id:r.stdout.trim()}:{state:'dead'}
+  }
+  if(pid===process.pid)return {state:'alive',id:OWN_START}
+  if(process.platform==='linux')try{return {state:'alive',id:fs.readFileSync(`/proc/${pid}/stat`,'utf8').trim().split(' ')[21]}}catch(e){return {state:e.code==='ENOENT'?'dead':'unknown'}}
+  try{process.kill(pid,0);return {state:'alive',id:null}}catch(e){return {state:e.code==='ESRCH'?'dead':'unknown'}}
+}
+function safeHome(home){if(!path.isAbsolute(home))throw Error('home must be absolute');return path.resolve(home)}
+export function lockStatus(home){
+  const file=path.join(safeHome(home),LOCK)
+  if(!fs.existsSync(file))return {locked:false}
+  let data;try{data=JSON.parse(fs.readFileSync(file,'utf8'))}catch{return {locked:false,valid:false}}
+  if(!Number.isInteger(data.pid))return {locked:false,valid:false,repairable:true}
+  const owner=identity(data.pid),valid=owner.state!=='unknown',live=owner.state==='alive'&&(!data.startIdentity||owner.id===data.startIdentity)
+  return {locked:live,valid,pid:data.pid,action:data.action,startedAt:data.startedAt,stale:valid&&!live,uncertain:!valid}
+}
+export function acquire(home,action){
+  home=safeHome(home);fs.mkdirSync(home,{recursive:true});const file=path.join(home,LOCK)
+  const self=identity(process.pid);if(self.state!=='alive')throw Error('Could not establish process identity')
+  const record={schema:1,pid:process.pid,startIdentity:self.id,action:String(action),startedAt:new Date().toISOString(),token:randomUUID()}
+  critical(home,()=>{if(fs.existsSync(file)){const status=lockStatus(home);if(status.locked)throw Error(`NeoPi is busy (pid ${status.pid}, ${status.action})`);if(status.uncertain||!status.valid)throw Error('Stale or invalid lock cannot be safely recovered; explicit repair required');fs.unlinkSync(file)}fs.writeFileSync(file,json(record),{flag:'wx',mode:0o600,flush:true})})
+  let released=false;return ()=>{if(released)return;critical(home,()=>{try{const current=JSON.parse(fs.readFileSync(file,'utf8'));if(current.token===record.token)fs.unlinkSync(file)}catch{}});released=true}
+}
+export function planLockRepair(home){home=safeHome(home);const file=path.join(home,LOCK);if(!fs.existsSync(file))return {repairable:false,reason:'missing'};const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)return {repairable:false,reason:'unsafe-file'};const data=fs.readFileSync(file);try{const parsed=JSON.parse(data);if(Number.isInteger(parsed.pid))return {repairable:false,reason:'valid-owner-record'}}catch{}return {repairable:true,confirmation:digest(data),reason:'truncated-or-invalid-legacy-lock'}}
+export function repairLock(home,confirmation){home=safeHome(home);return critical(home,()=>{const plan=planLockRepair(home);if(!plan.repairable||typeof confirmation!=='string'||confirmation!==plan.confirmation)throw Error('Lock repair confirmation does not match the current invalid lock');fs.unlinkSync(path.join(home,LOCK));return {repaired:true}})}
+function relativeSafe(home,file){
+  if(!path.isAbsolute(file))throw Error('transaction files must be absolute')
+  const rel=path.relative(home,path.resolve(file));if(!rel||rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw Error('transaction path is outside installation')
+  if(!FILES.has(rel.split(path.sep).join('/')))throw Error('transaction path is not allowed')
+  return rel
+}
+function restore(home,tx){
+  for(const item of tx.items){const target=path.join(home,item.rel),saved=path.join(home,item.backup)
+    let parent=home;for(const part of path.dirname(item.rel).split(path.sep).filter(Boolean)){parent=path.join(parent,part);if(fs.existsSync(parent)&&(!fs.lstatSync(parent).isDirectory()||fs.lstatSync(parent).isSymbolicLink()))throw Error('Unsafe restore parent')}
+    if(item.exists){assertSafeDir(home,path.dirname(saved));if(!fs.existsSync(saved)||fs.lstatSync(saved).isSymbolicLink()||!fs.lstatSync(saved).isFile()||fs.lstatSync(saved).nlink!==1||digest(fs.readFileSync(saved))!==item.hash)throw Error('Unsafe or changed transaction backup');if(fs.existsSync(target)&&(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()))throw Error('Unsafe restore target');fs.mkdirSync(path.dirname(target),{recursive:true});atomic(target,fs.readFileSync(saved))}else if(fs.existsSync(target)){if(fs.lstatSync(target).isSymbolicLink()||!fs.lstatSync(target).isFile())throw Error('Unsafe restore target');fs.unlinkSync(target)}
+  }
+}
+export function begin(home,files=[]){
+  home=safeHome(home);let tx;critical(home,()=>{const journal=path.join(home,JOURNAL);if(fs.existsSync(journal)){if(!fs.lstatSync(journal).isFile()||fs.lstatSync(journal).isSymbolicLink())throw Error('Unsafe lifecycle journal');throw Error('Interrupted transaction requires recover()')}
+    const id=`${Date.now()}-${randomUUID()}`,backup=path.join(home,BACKUPS,id);assertSafeDir(home,path.join(home,BACKUPS));fs.mkdirSync(backup,{recursive:true});assertSafeDir(home,backup)
+    const items=[];for(const file of files){const rel=relativeSafe(home,file),target=path.join(home,rel);assertSafeDir(home,path.dirname(target));if(fs.existsSync(target)&&(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()))throw Error('Expected regular transaction file')
+      const item={kind:'file',rel,exists:fs.existsSync(target),backup:path.posix.join(BACKUPS,id,rel),hash:null};if(item.exists){const st=fs.lstatSync(target);if(st.nlink!==1)throw Error('Unexpected hard link');const dest=path.join(home,item.backup);fs.mkdirSync(path.dirname(dest),{recursive:true});assertSafeDir(home,path.dirname(dest));const bytes=fs.readFileSync(target);fs.writeFileSync(dest,bytes,{flag:'wx',mode:0o600,flush:true});item.hash=digest(bytes)}items.push(item)}
+    tx={schema:1,id,state:'active',createdAt:new Date().toISOString(),items};atomic(journal,json(tx))
+  });let done=false
+  return {commit(){if(done)return;critical(home,()=>{tx.state='committed';atomic(path.join(home,JOURNAL),json(tx));fs.unlinkSync(path.join(home,JOURNAL))});done=true},rollback(){if(done)return;critical(home,()=>{restore(home,tx);fs.unlinkSync(path.join(home,JOURNAL))});done=true}}
+}
+export function recover(home){
+  home=safeHome(home);return critical(home,()=>recoverInside(home))
+}
+function recoverInside(home){
+  const file=path.join(home,JOURNAL);if(!fs.existsSync(file))return {recovered:false};const js=fs.lstatSync(file);if(!js.isFile()||js.isSymbolicLink()||js.nlink!==1)throw Error('Unsafe lifecycle journal')
+  const tx=JSON.parse(fs.readFileSync(file,'utf8'));if(tx.schema!==1||!['active','committed'].includes(tx.state)||!Array.isArray(tx.items)||!/^\d+-[0-9a-f-]{36}$/.test(tx.id))throw Error('Invalid lifecycle journal')
+  if(tx.state==='committed'){fs.unlinkSync(file);return {recovered:false,committed:true,id:tx.id,backup:path.join(home,BACKUPS,tx.id)}}
+  const seen=new Set();for(const item of tx.items){if(item.kind!=='file'||typeof item.rel!=='string'||typeof item.exists!=='boolean')throw Error('Journal path is not allowed');relativeSafe(home,path.join(home,item.rel));if(seen.has(item.rel)||item.backup!==path.posix.join(BACKUPS,tx.id,item.rel))throw Error('Journal backup path is not allowed');seen.add(item.rel);if(item.exists){if(!/^[a-f0-9]{64}$/.test(item.hash??''))throw Error('Journal backup hash is invalid');const saved=path.join(home,item.backup);assertSafeDir(home,path.dirname(saved));if(!fs.existsSync(saved)||!fs.lstatSync(saved).isFile()||fs.lstatSync(saved).isSymbolicLink()||fs.lstatSync(saved).nlink!==1||digest(fs.readFileSync(saved))!==item.hash)throw Error('Journal backup is missing, changed or unsafe')}else if(item.hash!==null)throw Error('Unexpected backup hash')}
+  restore(home,tx);fs.unlinkSync(file);return {recovered:true,id:tx.id,backup:path.join(home,BACKUPS,tx.id)}
+}
+
+let cliArgs=process.argv.slice(2)
+const official=cliArgs[0]==='cli'&&['pi','neopi'].includes(cliArgs[1])
+let localPackage
+if(official){
+  process.env.NEOPI_HOME=root
+  process.env.NEOPI_LAUNCH_CWD=process.cwd()
+  cliArgs=cliArgs.slice(2)
+  const [cmd,option,folder]=cliArgs
+  if(cmd==='update'&&!option)cliArgs.push('--github')
+  else if(cmd==='update'&&option==='--local'){
+    assert(folder&&cliArgs.length===3,'pi update --local <unpacked-folder>')
+    localPackage=fs.realpathSync.native(resolve(folder));cliArgs=['update']
+  }else if(cmd==='--version')cliArgs=['version']
+  else if(cmd==='login'&&!option)cliArgs.push('chatgpt')
+  else if(cmd&&!['start','status','version','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
+}
 const [action='start',arg]=cliArgs
 const requested=process.env.NEOPI_HOME || (fs.existsSync(join(root,'active.json'))?root:join(homedir(),'.neopi'))
 const home=resolve(requested)
@@ -104,6 +193,31 @@ async function stage(source){
   verify(id)
   return id
 }
+// Old engines rewrote built-ins on doctor. Compare only the files they would own
+// against a clean render with identical settings before permitting a downgrade.
+function guardLegacyRelease(dir){
+  if(fs.existsSync(join(dir,'runtime','generated.mjs')))return
+  const probe=fs.mkdtempSync(join(home,'.compat-'))
+  try{
+    for(const name of ['assignments.json','connectors-policy.json']){
+      const src=join(profile,name)
+      if(!fs.existsSync(src))continue
+      assert(fs.lstatSync(src).isFile()&&fs.realpathSync.native(src)===src,'Unsafe profile input')
+      fs.copyFileSync(src,join(probe,name))
+    }
+    run(dir,'doctor',probe,true)
+    for(const folder of ['agent/agents','agent/policy/capabilities/roles']){
+      const base=join(probe,folder)
+      for(const file of fs.readdirSync(base)){
+        const target=join(profile,folder,file)
+        if(!fs.existsSync(target))continue
+        assert(fs.realpathSync.native(target)===target&&fs.lstatSync(target).isFile(),'Unsafe legacy role')
+        assert(fs.readFileSync(target).equals(fs.readFileSync(join(base,file))),
+          'Legacy role differs from its clean template. Downgrade cancelled to preserve user edits.')
+      }
+    }
+  }finally{fs.rmSync(probe,{recursive:true,force:true})}
+}
 function validate(dir){
   // Test an isolated profile before touching the real installation.
   const probe=fs.mkdtempSync(join(home,'.probe-'))
@@ -139,13 +253,43 @@ async function main(){
   }
   directory(home)
   directory(releases)
-  if(fs.existsSync(lock))throw Error('NeoPi is busy. Check '+lock+' before recovering an interrupted process.')
-  fs.writeFileSync(lock,json({pid:process.pid,action}),{flag:'wx',mode:0o600})
+  if(action==='doctor'&&arg!=='--repair'){
+    const status=lockStatus(home)
+    if(status.locked||status.stale||status.valid===false){
+      console.log(json({busy:status.locked,stale:status.stale,action:status.action,pid:status.pid,ready:false,
+        guidance:status.locked?'Exit the active session with /quit.':'Run pi doctor --repair to recover the interrupted session.'}))
+      return
+    }
+  }
+  if(action==='doctor'&&arg==='--repair'){
+    const plan=planLockRepair(home)
+    if(plan.repairable){
+      if(!cliArgs[2]){console.log(json({...plan,guidance:'Verify that no session is running before pi doctor --repair <confirmation>'}));return}
+      repairLock(home,cliArgs[2])
+    }
+  }
+  const release=acquire(home,action)
   let staging
   try{
+    recover(home)
     let state=fs.existsSync(selection)?read(selection):null
     if(state)assert.equal(state.profileSchema,1,'Unsupported profile schema. Use a compatible installer.')
     if(action==='status')return show(state)
+    if(['mode','prompt','policy','extensions','adopt','original','path','permissions'].includes(action)){
+      const dir=verify(state.current)
+      const management=join(dir,'runtime','management.mjs')
+      if(action==='permissions'){
+        const result=spawnSync(process.execPath,[join(home,'privacy.mjs'),...cliArgs.slice(1)],{stdio:'inherit',env:{...process.env,NEOPI_HOME:home}})
+        if(result.error)throw result.error
+        process.exitCode=result.status??1
+        return
+      }
+      assert(fs.existsSync(management),'Management commands require NeoPi 2.5 or later; use pi update')
+      const {manage}=await import(pathToFileURL(management))
+      const report=await manage({home,profile,action,args:cliArgs.slice(1),cwd:process.env.NEOPI_LAUNCH_CWD||process.cwd()})
+      if(report!==undefined)console.log(json(report))
+      return
+    }
     if(action==='archive'){
       const [kind,verb,value,...extra]=cliArgs.slice(1)
       assert(!extra.length&&fs.realpathSync.native(profile)===profile,'Invalid archive arguments')
@@ -176,7 +320,7 @@ async function main(){
       const {onboard}=await import('./onboard.mjs')
       return await onboard({profile,engine,args:cliArgs.slice(1),doctor:()=>run(engine,'doctor',profile,true)})
     }
-    let source=root
+    let source=localPackage??root
     const auto=action==='start'&&read(join(profile,'assignments.json')).autoUpdate===true
     if(action==='update')assert(!arg||['--github','--check'].includes(arg),'update [--github|--check]')
     if(auto||action==='update'&&arg){
@@ -203,30 +347,32 @@ async function main(){
       if(id!==state?.current)validate(dir)
       directory(profile)
       // Schema 1 never migrates or replaces user files. Regenerate derived files on failure.
-      const restore=[]
+      if(state)guardLegacyRelease(dir)
+      const boot=['neopi.mjs','NeoPi.cmd','migration.mjs','compatibility.mjs','privacy.mjs','onboard.mjs','releases.mjs']
+      const tx=begin(home,[selection,...[...boot,'bin/pi.cmd','bin/neopi.cmd'].map(n=>join(home,n))])
       try{
-        run(dir,'doctor',profile,true)
-        if(source!==home&&action!=='rollback'){
-          for(const name of ['neopi.mjs','NeoPi.cmd','migration.mjs','compatibility.mjs','privacy.mjs','onboard.mjs','releases.mjs']){
+        if(!state||fs.existsSync(join(dir,'runtime','generated.mjs')))run(dir,'doctor',profile,true)
+        if(source!==home&&action!=='rollback'&&fs.existsSync(join(dir,'runtime','generated.mjs'))){
+          for(const name of boot){
             const from=join(source,name), to=join(home,name)
             assert(fs.lstatSync(from).isFile(),'Missing bootstrap component')
-            const previous=fs.existsSync(to)?fs.readFileSync(to):null
             atomic(to,fs.readFileSync(from))
-            restore.push(()=>previous?atomic(to,previous):fs.unlinkSync(to))
           }
         }
         const next=id===state?.current?state:{profileSchema:1,current:id,previous:state?.current??null}
+        const launcher=join(dir,'runtime','launcher.mjs')
+        if(fs.existsSync(launcher))(await import(pathToFileURL(launcher))).installLaunchers(home)
         atomic(selection,json(next))
+        tx.commit()
         if(fs.existsSync(installMarker))fs.unlinkSync(installMarker)
         state=next
       }catch(e){
-        for(const undo of restore.reverse())undo()
-        if(state)run(verify(state.current),'doctor',profile,true)
+        tx.rollback()
         throw e
       }
       if(!auto){
         show(state)
-        if(action==='install')console.log('Next: node neopi.mjs onboard')
+        if(action==='install')console.log('Next: node neopi.mjs onboard. Enable the official shortcut with node neopi.mjs path enable. In Pi use /login and /permissions.')
         return
       }
     }
@@ -269,7 +415,7 @@ async function main(){
     assert(fs.realpathSync.native(profile)===profile,'Profile missing or redirected')
     run(verify(state.current),action)
   }finally{
-    fs.unlinkSync(lock)
+    release()
     if(staging)fs.rmSync(staging,{recursive:true,force:true,maxRetries:3})
   }
 }

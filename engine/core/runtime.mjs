@@ -11,7 +11,7 @@ const procedures=read(join(home,'core/procedures.json'))
 assert(policies.version===1&&procedures.version===1)
 
 const allowedActions=new Set(['infer'])
-export function authorize({role,action,target,rules,scopes=['core']}={}) {
+export function authorize({role,action,target,rules,includeProcedures=true,scopes=['core']}={}) {
   assert(typeof role==='string'&&/^[a-z][a-z0-9-]*$/.test(role),'Invalid role')
   assert(allowedActions.has(action)&&target==='provided-data','Only inference on supplied data')
   const selected=rules??policies.defaultRules
@@ -20,7 +20,7 @@ export function authorize({role,action,target,rules,scopes=['core']}={}) {
   const ids=['base',...selected]
   const parts=ids.map(id=>policies.rules[id])
   assert(parts.every(x=>typeof x==='string'&&x.length),'Missing mandatory rule')
-  const prompt=[compact([...new Set(['core',...scopes])]),...parts].join('\n')
+  const prompt=[compact([...new Set(['core',...scopes])],includeProcedures),...parts].join('\n')
   return {prompt,rules:ids,hash:createHash('sha256').update(prompt).digest('hex')}
 }
 

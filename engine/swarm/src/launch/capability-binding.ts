@@ -1,3 +1,5 @@
+import {roleRoot} from '../../../runtime/generated.mjs'
+import {isAgentEnabled} from '../agents/definitions.ts'
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadCapabilityContract, type CapabilityContract } from "../capabilities/contracts.ts";
@@ -32,11 +34,12 @@ export function resolveLaunchCapabilityBinding(
 	definition?: AgentDefaults | null,
 ): LaunchCapabilityBinding | undefined {
 	if (!role) return undefined;
-	const root = resolve(agentConfigDir);
+	if (!isAgentEnabled(role, agentConfigDir)) return undefined;
+	const root = roleRoot(resolve(agentConfigDir));
 	if (!existsSync(join(root, "policy", "capabilities", "roles"))) return undefined;
 	const loaded = loadCapabilityContract(root, role);
 	if (definition) assertCapabilityDefinition(loaded.contract, definition);
-	return { role, sha256: loaded.sha256, agentConfigDir: root };
+	return { role, sha256: loaded.sha256, agentConfigDir: resolve(agentConfigDir) };
 }
 
 /** Resume never silently migrates a pre-capability session into a broader role. */

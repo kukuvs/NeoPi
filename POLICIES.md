@@ -61,3 +61,21 @@ Each step chooses `input` or a prior context key, names a role, and declares a J
 ## Scope
 
 The shipped role rules and skills are reviewed content, not universal evidence of consent to send personal data. Outbound consent remains bound to the selected role, full instruction text, provider, and model. Profile skills should be exposed through the existing approved skill/knowledge path; pending drafts must remain inactive until approved.
+
+## Пользовательские правила в 2.5.0
+
+В установленной копии команда `pi policy list` показывает идентификаторы и версии. Текст хранится в `profile/prompt/policies.json`. Новое правило можно предложить в диалоге и подтвердить локально. Для явного изменения через CLI используйте команды ниже.
+
+```text
+pi policy add brief preference global "Сначала сообщай результат"
+pi policy revise brief 1 "Сначала сообщай результат и ограничения"
+pi policy add review procedure project "Перед выпуском сверь список изменений"
+pi policy add sources policy role "Указывай источники выводов" reader
+pi prompt inspect --role reader --text "Проверь документ"
+pi prompt explain --role reader --tool read
+pi prompt diff --compare research --text "Изучи источники"
+```
+
+Проект привязан к текущему каталогу. Ревизия требует совпадения версии. Конфликты указываются явно, побеждает больший приоритет, затем первый идентификатор при сортировке. Наследование допускается внутри области или от глобального правила. Сложные условия и связи доступны в схеме правил. Оценка объёма по длине блоков приблизительна и не включает историю и ответы инструментов.
+
+Команда `pi mode` показывает режим. Выбор сохраняется в профиле. Вариант `personal` запрещает делегирование, `balanced` оставляет выбор координатору. Режимы `swarm`, `engineering`, `research` и `custom` задают методику работы в пределах тех же разрешений. Изменения правил или режима могут потребовать нового согласия через `/permissions`. Память и пользовательские инструкции не выдают полномочий.

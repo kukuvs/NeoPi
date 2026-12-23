@@ -188,11 +188,11 @@ export function studioRoleSnapshot(store,name){
  const role=entries(store).at(-1)?.roles[name]
  return role?structuredClone(role):null
 }
-export function init(agentDir,store=storeOf(agentDir),overrides={}){
+export function init(agentDir,store=storeOf(agentDir),overrides={},output=agentDir){
  agentDir=folder(agentDir)
  const roles=entries(store).at(-1)?.roles??{}
- const target=folder(join(agentDir,'agents')),contracts=folder(join(agentDir,'policy/capabilities/roles'))
- const record=join(agentDir,'.studio-owned.json')
+ const target=folder(join(output,'agents')),contracts=folder(join(output,'policy/capabilities/roles'))
+ const record=join(output,'.studio-owned.json')
  const before=fs.existsSync(record)?JSON.parse(read(record)):{}
  const generated={}
  const fallback=join(contracts,'reader.json')

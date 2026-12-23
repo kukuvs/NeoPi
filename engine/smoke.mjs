@@ -19,7 +19,7 @@ reader.on('line',line=>{
     clearTimeout(timer)
     const commands=event.data?.commands?.map(c=>c.name)||[]
     console.log('Registered commands:',commands.join(', '))
-    seen=['tasks','studio','admin','neo','context-fold','memory21','pi-inspect','pi-verify','todo','document','ponytail'].every(key=>commands.includes(key))
+    seen=['tasks','studio','admin','neo','context-fold','memory21','pi-inspect','pi-verify','todo','document','ponytail','exit','close','permissions','mode','policies'].every(key=>commands.includes(key))
   }
 })
 child.stdin.write(JSON.stringify({type:'get_commands',id:'neo-smoke'})+'\n')
@@ -27,7 +27,7 @@ child.on('close',code=>{
   clearTimeout(timer)
   console.log('Active tools:',tools.join(', '))
   assert(seen,'Missing Studio, Swarm, Fold, Memory Engine or UI')
-  assert(['neopi_todo','neopi_doc_text_inspect','neopi_capability_lens','neopi_capability_preflight','task_graph','agent_catalog','neopi_studio','pi_admin','team_create','team_execute','team_review','team_finish','team_status'].every(k=>tools.includes(k)))
+  assert(['neopi_policy','neopi_todo','neopi_doc_text_inspect','neopi_capability_lens','neopi_capability_preflight','task_graph','agent_catalog','neopi_studio','pi_admin','team_create','team_execute','team_review','team_finish','team_status'].every(k=>tools.includes(k)))
   assert(!tools.includes('subagent')&&!tools.includes('subagent_resume'))
   assert.equal(code,0)
   console.log('Pi RPC smoke PASS')

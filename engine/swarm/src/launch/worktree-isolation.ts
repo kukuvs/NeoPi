@@ -1,3 +1,4 @@
+import {roleRoot} from '../../../runtime/generated.mjs'
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
@@ -27,7 +28,7 @@ export function resolveWriterProfileKind(agent: string | undefined): WriterProfi
 	if (DEFAULT_WORKTREE_AGENTS.has(agent ?? "")) return "worktree";
 	if (DIRECT_WRITER_AGENTS.has(agent ?? "")) return "direct";
 	if (!agent) return undefined;
-	const agentDir = getAgentConfigDir();
+	const agentDir = roleRoot(getAgentConfigDir());
 	if (!existsSync(join(agentDir, "policy", "capabilities", "roles"))) return undefined;
 	const { contract } = loadCapabilityContract(agentDir, agent);
 	const writesLocal = contract.tools.some(tool => ["write", "edit", "bash", "powershell"].includes(tool)) ||

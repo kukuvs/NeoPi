@@ -1,3 +1,4 @@
+import {roleRoot} from './runtime/generated.mjs'
 import {readFileSync,realpathSync} from 'node:fs'
 import {join,dirname,isAbsolute} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -24,7 +25,7 @@ export function memoryBinding(env=process.env,cwd=process.cwd(),home=dirname(fil
   assert(Array.isArray(installed)&&installed.includes(role))
   const versions=Object.fromEntries((role==='coordinator'?installed:[role]).map(name=>{
     assert.match(name,/^[a-z][a-z0-9-]*$/)
-    const definition=name==='coordinator'?join(agent,'settings.json'):join(agent,'agents',name+'.md')
+    const definition=name==='coordinator'?join(agent,'settings.json'):join(roleRoot(agent),'agents',name+'.md')
     assert.equal(realpathSync.native(definition),definition)
     // Cache keys track the role contract, not the versioned executable path.
     const extension=join(home,'selective.ts').replaceAll('\\','/')

@@ -1,3 +1,4 @@
+import {roleRoot} from '../../../runtime/generated.mjs'
 import {score} from "./ranking.mjs";
 import { lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -148,7 +149,7 @@ const ROLE_FILE = /^([A-Za-z][A-Za-z0-9_-]{0,47})\.json$/;
 
 /** Load validated installed contracts, intersected with enabled Pi agent definitions and caller policy. */
 export function getCapabilityCatalog(options: CapabilityCatalogOptions): CapabilityCatalogEntry[] {
-	const agentDir = getAgentConfigDir();
+	const agentDir = roleRoot(getAgentConfigDir());
 	const contractDir = join(agentDir, "policy", "capabilities", "roles");
 	let files: string[];
 	try {

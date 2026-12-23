@@ -1,6 +1,8 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {roleRoot} from '../../../runtime/generated.mjs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { normalizeVerifierModelRef } from "../vf/model-ref.ts";
 
 export interface AgentDefaults {
@@ -366,11 +368,46 @@ function parseVisibleTo(raw: string | undefined): string[] {
 
 export type ResolveAgentCwd = (cwdHint: string | null, baseCwd: string) => string;
 
+type RoleOverrides = { schemaVersion: 1; enabled: Record<string, boolean> };
+function roleOverridesPath(agentDir = getAgentConfigDir()): string | null {
+	const agent = resolve(agentDir), profile = dirname(agent);
+	if (basename(agent) !== "agent" || basename(profile) !== "profile") return null;
+	for (const dir of [profile, agent]) {
+		const info = lstatSync(dir);
+		if (!info.isDirectory() || info.isSymbolicLink() || realpathSync.native(dir) !== dir) {
+			throw new Error("Unsafe NeoPi role override directory.");
+		}
+	}
+	return join(profile, "role-overrides.json");
+}
+function readRoleOverrides(agentDir = getAgentConfigDir()): RoleOverrides {
+	const file = roleOverridesPath(agentDir);
+	if (!file || !existsSync(file)) return { schemaVersion: 1, enabled: {} };
+	const info = lstatSync(file);
+	if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 64 * 1024 || realpathSync.native(file) !== file) {
+		throw new Error("Unsafe NeoPi role override file.");
+	}
+	const value = JSON.parse(readFileSync(file, "utf8")) as Partial<RoleOverrides>;
+	if (value.schemaVersion !== 1 || !value.enabled || typeof value.enabled !== "object" || Array.isArray(value.enabled) ||
+		Object.entries(value.enabled).some(([name, enabled]) => !/^[a-z][a-z0-9-]{0,47}$/.test(name) || typeof enabled !== "boolean")) {
+		throw new Error("Invalid NeoPi role override file.");
+	}
+	return value as RoleOverrides;
+}
+function writeRoleOverrides(agentDir: string, value: RoleOverrides): void {
+	const file = roleOverridesPath(agentDir);
+	if (!file) throw new Error("Role enable overrides require the selected NeoPi profile/agent directory.");
+	const temp = join(dirname(file), `.role-overrides-${randomUUID()}`);
+	writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+	renameSync(temp, file);
+}
+
 export function getEffectiveAgentDefinitions(
 	baseCwd = process.cwd(),
 	options: { includeDisabled?: boolean } = {},
 ): ResolvedAgentDefinition[] {
-	const configDir = getAgentConfigDir();
+	const configDir = roleRoot(getAgentConfigDir());
+	const overrides = readRoleOverrides();
 	const agents = new Map<string, ResolvedAgentDefinition>();
 	const dirs = [
 		{
@@ -389,8 +426,12 @@ export function getEffectiveAgentDefinitions(
 		for (const file of readdirSync(dir)
 			.filter((entry) => entry.endsWith(".md"))
 			.sort((a, b) => a.localeCompare(b))) {
-			const definition = parseAgentDefinition(join(dir, file), source, cwdBase, options.includeDisabled === true);
+			const definition = parseAgentDefinition(join(dir, file), source, cwdBase, true);
 			if (!definition) continue;
+			if (source === "global" && Object.hasOwn(overrides.enabled, definition.name)) {
+				definition.enabled = overrides.enabled[definition.name];
+			}
+			if (!options.includeDisabled && definition.enabled === false) continue;
 			if (source === "project" && agents.has(definition.name)) {
 				if (definition.enabled === false) continue;
 				throw new Error(
@@ -403,25 +444,36 @@ export function getEffectiveAgentDefinitions(
 	return [...agents.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Rewrite the `enabled` frontmatter key of an agent file in place.
- *
- * Only the `enabled:` line changes; the rest of the file is preserved
- * byte-for-byte, so comments, key order, and the agent body survive. The key
- * is appended to the frontmatter block when the file does not set it yet.
- * Node fs only — no shell, so the behavior is identical on every platform.
- */
+/** Fail-closed point lookup for capability binding and resume admission. */
+export function isAgentEnabled(name: string, agentDir = getAgentConfigDir()): boolean {
+	if (!/^[a-z][a-z0-9-]{0,47}$/.test(name)) return false;
+	const root = roleRoot(agentDir), file = join(root, "agents", `${name}.md`);
+	if (!existsSync(file)) return false;
+	const definition = parseAgentDefinition(file, "global", root, true);
+	if (!definition || definition.name !== name) return false;
+	const overrides = readRoleOverrides(agentDir);
+	return Object.hasOwn(overrides.enabled, name) ? overrides.enabled[name] : definition.enabled !== false;
+}
+
+/** Persist role enablement in the selected NeoPi profile, never in generated role files. */
 export function setAgentEnabled(agentPath: string, enabled: boolean): void {
-	const content = readFileSync(agentPath, "utf8");
-	const match = content.match(/^---\n([\s\S]*?)\n---/);
-	if (!match || match.index === undefined) throw new Error(`No frontmatter block in ${agentPath}.`);
-	const value = enabled ? "true" : "false";
-	const lines = match[1].split("\n");
-	const enabledIndex = lines.findIndex((line) => /^enabled:/.test(line));
-	if (enabledIndex === -1) lines.push(`enabled: ${value}`);
-	else lines[enabledIndex] = `enabled: ${value}`;
-	const block = `---\n${lines.join("\n")}\n---`;
-	writeFileSync(agentPath, content.slice(0, match.index) + block + content.slice(match.index + match[0].length));
+	if (typeof enabled !== "boolean") throw new Error("Role enabled must be boolean.");
+	const agentDir = resolve(getAgentConfigDir()), root = roleRoot(agentDir), rolesDir = join(root, "agents");
+	if (!roleOverridesPath(agentDir)) throw new Error("Role enable overrides require the selected NeoPi profile/agent directory.");
+	const file = resolve(agentPath), name = basename(file, ".md");
+	if (!/^[a-z][a-z0-9-]{0,47}$/.test(name) || dirname(file) !== rolesDir) {
+		throw new Error("Role enablement is limited to the selected installed role.");
+	}
+	const info = lstatSync(file);
+	if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || realpathSync.native(file) !== file) {
+		throw new Error("Unsafe installed role definition.");
+	}
+	const content = readFileSync(file, "utf8");
+	if (!/^---\n[\s\S]*?\n---/m.test(content)) throw new Error(`No frontmatter block in ${agentPath}.`);
+	const current = readRoleOverrides(agentDir);
+	current.enabled[name] = enabled;
+	current.enabled = Object.fromEntries(Object.entries(current.enabled).sort(([a], [b]) => a.localeCompare(b)));
+	writeRoleOverrides(agentDir, current);
 }
 
 export function loadAgentDefaults(

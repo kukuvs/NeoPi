@@ -1,3 +1,4 @@
+import {roleRoot} from '../../../runtime/generated.mjs'
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -93,7 +94,7 @@ function agentConfigDir(): string {
 
 export function loadCapabilityContract(agentDir: string, roleName: string): { contract: CapabilityContract; sha256: string } {
 	if (!NAME.test(roleName)) throw new Error("Invalid capability role name");
-	const root = resolve(agentDir);
+	const root = roleRoot(resolve(agentDir));
 	const directory = join(root, "policy", "capabilities", "roles");
 	const path = join(directory, `${roleName}.json`);
 	const ancestors: string[] = [];
@@ -126,7 +127,7 @@ export function loadCurrentCapabilityContract(roleName: string) {
 }
 
 export function listCapabilityRoles(agentDir: string): string[] {
-	const root = resolve(agentDir);
+	const root = roleRoot(resolve(agentDir));
 	const directory = join(root, "policy", "capabilities", "roles");
 	const ancestors: string[] = [];
 	for (let current = root; ; current = dirname(current)) {

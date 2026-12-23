@@ -1,6 +1,7 @@
 ADMIN.md
 AGENTS.md
 CONNECTORS.md
+GUIDE.md
 LICENSE
 NeoPi.cmd
 POLICIES.md
@@ -16,6 +17,7 @@ engine/controls/guard.mjs
 engine/controls/ps-audit.mjs
 engine/core/policies.json
 engine/core/procedures.json
+engine/core/prompt.mjs
 engine/core/resolve.mjs
 engine/core/rules.ru.json
 engine/core/runtime.mjs
@@ -23,6 +25,7 @@ engine/extensions/neopi-admin.ts
 engine/extensions/neopi-documents.ts
 engine/extensions/neopi-extras.ts
 engine/extensions/neopi-orca.ts
+engine/extensions/neopi-policy.ts
 engine/extensions/neopi-ui/bottom.ts
 engine/extensions/neopi-ui/chat.ts
 engine/extensions/neopi-ui/index.ts
@@ -31,6 +34,7 @@ engine/extensions/neopi-ui/swarm.ts
 engine/extensions/neopi-ui/task-activity.mjs
 engine/extensions/neopi-ui/widget-filter.mjs
 engine/extensions/neopi-utilities.ts
+engine/extensions/neopi-welcome.ts
 engine/legacy.mjs
 engine/login.mjs
 engine/memory-binding.mjs
@@ -49,12 +53,16 @@ engine/provider-guard-install.mjs
 engine/runtime/admin.mjs
 engine/runtime/bank.mjs
 engine/runtime/connectors.mjs
+engine/runtime/generated.mjs
+engine/runtime/launcher.mjs
 engine/runtime/legacy-roles.mjs
+engine/runtime/management.mjs
 engine/runtime/memory-cli.mjs
 engine/runtime/memory-editor.mjs
 engine/runtime/memory-engine.mjs
 engine/runtime/memory-prompt.mjs
 engine/runtime/print.mjs
+engine/runtime/readiness.mjs
 engine/runtime/reviewer.mjs
 engine/runtime/studio.mjs
 engine/runtime/verification.mjs

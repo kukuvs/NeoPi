@@ -1,3 +1,5 @@
+import {consentSuffix,readMode} from './core/prompt.mjs'
+import {roleRoot} from './runtime/generated.mjs'
 import { createHash } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -7,7 +9,7 @@ import { roleInstructions } from './runtime/legacy-roles.mjs'
 
 import {memoryEditorPrompt} from './runtime/memory-prompt.mjs'
 export const coordinatorInstructions = [
-  'You coordinate NeoPi. Answer conversational questions directly. For substantive tasks find installed specialists via agent_catalog search and detail.',
+  'You coordinate NeoPi. Answer conversational questions directly. Use the selected work mode. If delegation is warranted, discover installed specialists via agent_catalog search and detail.',
   'For a new team, prefer team_create with roles [{name,purpose,tasks?,criteria?}] so the owner can confirm one complete proposal; restart after approved team changes. Keep pi_admin and neopi_studio available for explicit low-level administration.',
   'For delegated team work use team_execute, team_status, team_review and team_finish. Wait for automatic completion without polling, review receipts and finish with a checked result. Use task_graph for lower-level graph operations when needed.',
   'Use pi_admin for profile inspection and proposed agents, skills or instructions. Describe the exact change for local owner review. Never approve it yourself.',
@@ -26,14 +28,22 @@ export function resolveOutboundInstructions(profile, role) {
   let body
   if(role==='coordinator')body=coordinatorInstructions
   else if(role.startsWith('user-'))body=instructions(agent,role)
-  else if(role.startsWith('legacy-'))body=roleInstructions(agent,role)
+  else if(role.startsWith('legacy-'))body=roleInstructions(roleRoot(agent),role)
   else {
-    const source=readFileSync(join(agent,'agents',role+'.md'),'utf8')
+    const source=readFileSync(join(roleRoot(agent),'agents',role+'.md'),'utf8')
     body=source.match(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)?.[1]?.trim()
   }
   if(!body)throw new Error('Role instructions are unavailable')
   const personal=profileInstructions(profile,role).trim()
-  return body+(personal?'\n[Personal instructions within role policy]\n'+personal:'')
+  return bindInstructions(profile,role,body+(personal?'\n[Personal instructions within role policy]\n'+personal:''))
+}
+
+// Bind consent to the applicable user rules and the shipped instruction set,
+// not to the changing user request, raw memory or the release version.
+const policyFingerprint=instructionHash(['rules.ru.json','policies.json'].map(f=>readFileSync(new URL('./core/'+f,import.meta.url),'utf8').replaceAll('\r\n','\n')).join('\n'))
+export function bindInstructions(profile,role,text){
+  const suffix=consentSuffix({profile,role})
+  return text+'\n[policy '+policyFingerprint+' '+instructionHash(suffix)+' '+(role==='coordinator'?readMode(profile):'worker')+']'
 }
 
 const windowsPath=/\b[A-Z]:\\[^\s"'<>]+/giu
@@ -103,7 +113,7 @@ export function assertOutboundAllowed(payload, options) {
       try{
         const entry=JSON.parse(readFileSync(join(options.profile,'outbound-policy.json'),'utf8')).roles?.[options.role]
         detail=!entry?.allow?'role':entry.provider!==options.provider?'provider':entry.model!==options.model?'model':entry.instructionHash!==instructionHash(options.instructions)?'instructions':'binding'
-      }catch{detail='policy'}
+      }catch(err){detail=err.code==='ENOENT'?'missing-policy (open /permissions)':'unreadable-policy'}
     }
     const error = new Error(`Outbound request blocked (${result.reason})`+(detail?' mismatch: '+detail:'')); error.code='NEOPI_OUTBOUND_BLOCKED'; error.reason=result.reason; throw error }
   return clean

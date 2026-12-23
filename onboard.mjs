@@ -32,7 +32,7 @@ export async function onboard({profile,engine,args,doctor}){
   const current=Object.fromEntries(Object.values(flags).map(key=>[key,config[key]===true]))
   const recommendations=[
     'Authorize the selected provider in Pi with /login. Never paste credentials into chat.',
-    'Choose an available provider/model for coordinator and workers. Review outbound permissions separately.',
+    'Choose an available provider/model for coordinator and workers. After /login use /model and /permissions to review each role separately.',
     environment.ssh?'SSH client found. Approve individual destinations only if needed.':'No SSH client detected on PATH.',
     'Use context for large inputs. Enable automatic memory only for content you want retained.'
   ]
@@ -44,7 +44,10 @@ export async function onboard({profile,engine,args,doctor}){
     try{
       const choice=(await rl.question('Provider/model для координатора и встроенных ролей (Enter сохраняет назначения): ')).trim()
       args=['plan']
-      if(choice)args.push('--model',choice)
+      if(choice){
+        const same=await rl.question('Применить также ко встроенным исполнителям и редактору памяти? [yes/N] ')
+        args.push(same.trim()==='yes'?'--model':'--coordinator',choice)
+      }
       for(const [flag,label] of Object.entries({'--context':'Context Mode','--memory':'Автоматическая память','--auto-update':'Загрузка и установка стабильных релизов GitHub при старте'})){
         const answer=(await rl.question(label+' [on/off, Enter без изменений]: ')).trim()
         if(answer)args.push(flag,answer)

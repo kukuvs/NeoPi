@@ -51,7 +51,7 @@ function intersectOrchestratorTools(
 // Only the NeoPi bridge registers these names and independently authorizes
 // the exact role-bound operation before dispatch, including revocation.
 const isProfileTool = (name: string) =>
-	["neopi_todo","neopi_doc_text_inspect","neopi_capability_lens","neopi_capability_preflight"].includes(name) || name === "pi_admin" || name === "neopi_studio" || /^neopi_connector_[a-f0-9]{16}$/.test(name);
+	["neopi_policy","neopi_todo","neopi_doc_text_inspect","neopi_capability_lens","neopi_capability_preflight"].includes(name) || name === "pi_admin" || name === "neopi_studio" || /^neopi_connector_[a-f0-9]{16}$/.test(name);
 const allowed = (name: string) => ORCHESTRATOR_ALLOWED_TOOL_NAMES.has(name) || isProfileTool(name);
 
 /** Keep only tools allowed for orchestration. */

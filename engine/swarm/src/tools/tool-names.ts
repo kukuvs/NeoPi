@@ -65,7 +65,7 @@ export const ORCHESTRATOR_ALLOWED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	SET_TAB_TITLE_TOOL_NAME,
 	ORCHESTRATOR_POLICY_TOOL_NAME,
 	"neopi_studio",
-	"neopi_todo","neopi_doc_text_inspect",
+	"neopi_policy","neopi_todo","neopi_doc_text_inspect",
 	"neopi_capability_lens",
 	"neopi_capability_preflight",
 	"team_create",

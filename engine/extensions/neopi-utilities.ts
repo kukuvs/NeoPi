@@ -1,3 +1,4 @@
+import {roleRoot} from '../runtime/generated.mjs'
 import { getCapabilityCatalog, effectiveCapabilities } from '../capabilities.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -43,7 +44,7 @@ export function buildCapabilityLens(pi: any, requestedTools: unknown[] = [], cal
 function readProductionContracts(agentDir: string | undefined) {
   if (!agentDir || !path.isAbsolute(agentDir)) return { status: 'unavailable', contracts: [] as any[] }
   try {
-    const root = path.resolve(agentDir)
+    const root = roleRoot(path.resolve(agentDir))
     const contractsDir = path.join(root, 'policy', 'capabilities', 'roles')
     for (const dir of [root, path.join(root, 'policy'), path.join(root, 'policy', 'capabilities'), contractsDir]) {
       const st = fs.lstatSync(dir)

@@ -1,3 +1,6 @@
+import {connectorToolName} from './runtime/connectors.mjs'
+import {compact} from './core/resolve.mjs'
+import {roleRoot} from './runtime/generated.mjs'
 import {contract,instruction} from './runtime/verification.mjs'
 import {reviewer} from './runtime/reviewer.mjs'
 import {readJournal} from './swarm/src/task-graph/journal.ts'
@@ -11,8 +14,9 @@ import {profileInstructions,profileRoot} from './profile.mjs'
 import {memoryBinding} from './memory-binding.mjs'
 import {assertOutboundAllowed,coordinatorInstructions} from './outbound.mjs'
 import {registerCapabilities,createConnectorEngine,registerConnectorTools} from './capabilities.mjs'
-import {selectScopes} from './core/resolve.mjs'
-import {authorize} from './core/runtime.mjs'
+import {compose,canDelegate,readRules} from './core/prompt.mjs'
+import {registerPolicies} from './extensions/neopi-policy.ts'
+import {bindInstructions} from './outbound.mjs'
 import {existsSync} from 'node:fs'
 
 export default function neoPiBridge(pi:any){
@@ -20,9 +24,10 @@ export default function neoPiBridge(pi:any){
   const role=process.env.PI_SUBAGENT_AGENT||'coordinator'
   if(!/^[a-z][a-z0-9-]*$/.test(role))throw Error('Invalid Studio role')
   const lead=role==='coordinator'
-  if(lead)registerStudio(pi,agentDir)
-  const coordinatorTools=['neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
+  if(lead){registerStudio(pi,agentDir);registerPolicies(pi)}
+  const coordinatorTools=['neopi_policy','neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
   let connectorTools:string[]=[]
+  const operationTypes=new Map<string,string>()
   if(lead)pi.on('session_start',()=>{
     pi.setActiveTools(pi.getActiveTools().filter((name:string)=>coordinatorTools.includes(name)||connectorTools.includes(name)))
   })
@@ -30,17 +35,17 @@ export default function neoPiBridge(pi:any){
     process.stderr.write('NEOPI_ACTIVE '+JSON.stringify(pi.getActiveTools())+'\n')
   })
   const leadText=coordinatorInstructions
-  const body=lead?leadText:role.startsWith('user-')?instructions(agentDir,role):role.startsWith('legacy-')?roleInstructions(agentDir,role):
-    readFileSync(join(agentDir,'agents',role+'.md'),'utf8').match(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)?.[1]?.trim()
+  const body=lead?leadText:role.startsWith('user-')?instructions(agentDir,role):role.startsWith('legacy-')?roleInstructions(roleRoot(agentDir),role):
+    readFileSync(join(roleRoot(agentDir),'agents',role+'.md'),'utf8').match(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)?.[1]?.trim()
   if(!body)throw Error('Missing role binding')
   const personal=profileInstructions(profileRoot(),role).trim()
   let legacyTools:string[]=[]
   if(role.startsWith('legacy-')){
-    const file=join(agentDir,'policy','capabilities','roles',role+'.json')
+    const file=join(roleRoot(agentDir),'policy','capabilities','roles',role+'.json')
     if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));legacyTools=Array.isArray(contract.tools)?contract.tools:[]}
   }
   if(role==='reader'&&process.env.NEOPI_READER_FILE){
-    const definition=JSON.parse(readFileSync(join(agentDir,'policy','capabilities','roles','reader.json'),'utf8'))
+    const definition=JSON.parse(readFileSync(join(roleRoot(agentDir),'policy','capabilities','roles','reader.json'),'utf8'))
     if(!definition.tools.includes('neopi_read'))throw Error('Missing reader capability')
     registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
   }
@@ -58,23 +63,61 @@ export default function neoPiBridge(pi:any){
     if(connectorPolicy?.schemaVersion!==1||!Array.isArray(connectorPolicy.grants))throw Error('Invalid local connector policy')
     const connectorEngine=createConnectorEngine({role,grants:connectorPolicy.grants,policyFile:connectorPolicyFile})
     connectorTools=registerConnectorTools(pi,connectorEngine)
+    for(const entry of connectorEngine.list())operationTypes.set(connectorToolName(entry.operationHash),entry.connector)
   }
   const addition=personal?'\n[Personal instructions within role policy]\n'+personal:''
   installMemory(pi,memoryBinding())
-  let current=contract('')
+  let current=contract(''),previous='',lastTool='',lastOperation='',delegate=true
+  const presented=new Set<string>()
+  let context:any
+  let bound=bindInstructions(profileRoot(),role,body+addition)
+  pi.on('session_start',()=>{previous='';lastTool='';lastOperation=''})
+
   pi.on('input',(e:any)=>{if(lead&&e.source!=='extension')current=contract(e.text);return {action:'continue'}})
   pi.on('before_agent_start',(e:any)=>{
-    const policy=authorize({role,action:'infer',target:'provided-data',scopes:selectScopes({role,prompt:e.prompt})})
-    return {systemPrompt:e.systemPrompt+'\n[NEOPI_STUDIO]\n'+policy.prompt+'\n'+body+addition+'\n'+instruction(lead?current:contract(e.prompt),lead,false)}
+    const profile=profileRoot()
+    const follow=/^(?:продолж|дальше|теперь|тогда|там |ещ[её]|повтор|continue|then |now |resume|retry)/iu.test(e.prompt.trim())
+    context={profile,role,body,personal,cwd:process.cwd(),prompt:e.prompt,previous:follow?previous:''}
+    const compiled=compose({...context,tool:follow?lastTool:'',args:follow?{operation:lastOperation}:{}})
+    presented.clear()
+    for(const entry of compiled.diagnostics.selected)presented.add(entry.source)
+    for(const name of compiled.diagnostics.scopes)if(compiled.diagnostics.procedures)presented.add('core:'+name)
+    delegate=canDelegate({profile,prompt:e.prompt})
+    previous=((follow?previous+' ':'')+e.prompt).slice(-3200)
+    lastTool='';lastOperation=''
+    bound=bindInstructions(profile,role,body+addition)
+    return {systemPrompt:e.systemPrompt+'\n[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)}
   })
   const outboundGuard=(e:any,ctx:any)=>{
+    if(bound!==bindInstructions(profileRoot(),role,body+addition))throw Error('Policy changed. Review /permissions before continuing.')
     if(!JSON.stringify(e.payload).includes('[NEOPI_STUDIO]'))throw Error('Missing NeoPi instructions')
-    return assertOutboundAllowed(e.payload,{profile:profileRoot(),role,instructions:body+addition,provider:ctx.model?.provider,model:ctx.model?.id})
+    return assertOutboundAllowed(e.payload,{profile:profileRoot(),role,instructions:bound,provider:ctx.model?.provider,model:ctx.model?.id})
   }
   ;(outboundGuard as any)[Symbol.for('neopi.outbound.guard.v1')]=true
   pi.on('before_provider_request',outboundGuard)
   pi.on('tool_call',(e:any,ctx:any)=>{
     const q=e.input.request??e.input
+    lastTool=e.toolName
+    lastOperation=operationTypes.get(e.toolName)??String(q.action??q.operation??e.toolName).slice(0,100)
+    if(context){
+      if(bindInstructions(profileRoot(),role,body+addition)!==bound)return {block:true,reason:'Policy changed. Review permissions before continuing.'}
+      const applied=compose({...context,tool:lastTool,args:{operation:lastOperation}})
+      const additions=applied.diagnostics.selected.filter((s:any)=>/^(role|project|global):/.test(s.source)&&!presented.has(s.source))
+      if(operationTypes.has(e.toolName)){
+        const missing=applied.diagnostics.scopes.filter((name:string)=>!presented.has('core:'+name))
+        if(missing.length){
+          for(const name of missing)presented.add('core:'+name)
+          return {block:true,reason:'Review these operation constraints before proceeding. No action was performed. '+compact(missing)}
+        }
+      }
+      if(additions.length){
+        // No side effect before the model sees the newly applicable operation rules.
+        for(const row of additions)presented.add(row.source)
+        const rules=readRules(profileRoot()).rules.filter((r:any)=>additions.some((s:any)=>s.id===r.id))
+        return {block:true,reason:'Operation deferred. Review the applicable owner rules before deciding whether to retry. '+JSON.stringify(rules.map((r:any)=>r.text))}
+      }
+    }
+    if(lead&&!delegate&&['team_execute','task_graph'].includes(e.toolName))return {block:true,reason:'Delegation disabled for this request or work mode.'}
     if(lead&&current.level==='V3'&&(e.toolName==='team_finish'||e.toolName==='task_graph'&&q.action==='finish')&&q.outcome==='SUCCESS'){
       const branch=ctx.sessionManager.getBranch(),s=readJournal(branch)
       if(!current.checks||s.corrupt||!reviewer(s.graph,[],branch))return {block:true,reason:'Independent review not attested'}
