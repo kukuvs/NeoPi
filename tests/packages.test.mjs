@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readPackage, discoverPackages, resolvePackage, loadContext } from '../engine/runtime/packages.mjs';
+import { readPackage, discoverPackages, resolvePackage, loadContext, resourceDigest, presentSkills } from '../engine/runtime/packages.mjs';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neopi-pkg-'));
@@ -37,6 +37,33 @@ test('resources load only when selected by the query', t => {
     fs.mkdirSync(path.join(dir,folder)); fs.writeFileSync(path.join(dir,folder,`${id}.md`), `content-${id}`);
   }
   const pkg=readPackage(dir);
-  assert.equal(loadContext(pkg,root,'unrelated'),'Do work.');
+  assert.equal(loadContext(pkg,root,'unrelated'),'Do work.\n\ncontent-review\n\ncontent-safety');
   assert.match(loadContext(pkg,root,'review safety guide'),/content-guide/);
+});
+
+test('shared skills are loaded and resource changes invalidate digest', t => {
+  const {root,dir} = fixture(t), pkg = readPackage(dir);
+  assert.equal(resourceDigest(pkg,root), '');
+  const shared = path.join(root,'skills','review'); fs.mkdirSync(shared,{recursive:true});
+  const skill = path.join(shared,'SKILL.md'); fs.writeFileSync(skill,'First');
+  assert.deepEqual(presentSkills(pkg,root), ['review']);
+  assert.match(loadContext(pkg,root,''), /First/);
+  const before = resourceDigest(pkg,root); assert.match(before,/^[a-f0-9]{64}$/);
+  fs.writeFileSync(skill,'Second'); assert.notEqual(resourceDigest(pkg,root),before);
+});
+test('rejects invalid identity, control characters, and accepts dotted dependencies', t => {
+  const {dir,manifest} = fixture(t);
+  manifest.tools.required = ['workspace.read','work_db'];
+  fs.writeFileSync(path.join(dir,'agent.yaml'), JSON.stringify(manifest));
+  assert.deepEqual(readPackage(dir).tools.required, ['workspace.read','work_db']);
+  manifest.description = 'bad\u0000text';
+  fs.writeFileSync(path.join(dir,'agent.yaml'), JSON.stringify(manifest));
+  assert.throws(() => readPackage(dir));
+});
+test('rejects a junction ancestor of profile packages', t => {
+  const {root,dir} = fixture(t), outside = path.join(root,'outside');
+  fs.renameSync(path.join(root,'packages'),outside);
+  fs.symlinkSync(outside,path.join(root,'packages'),'junction');
+  assert.throws(() => discoverPackages(root), /symlink|junction/);
+  assert.throws(() => readPackage(dir), /symlink|junction/);
 });
