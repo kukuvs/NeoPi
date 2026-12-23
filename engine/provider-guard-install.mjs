@@ -71,12 +71,16 @@ function patchRunner(source, bundled) {
     'core final provider guard')
 }
 
+// The bundled interactive client checks extensions separately from Pi itself.
+// Restrict the change to the SDK copy staged by the NeoPi installer.
+const packageCheck='async checkForPackageUpdates(){if(process.env.PI_OFFLINE)return[];'
+const quietCheck='async checkForPackageUpdates(){if(process.env.PI_SKIP_VERSION_CHECK||process.env.PI_OFFLINE)return[];'
 export function installProviderGuard(release) {
   const files = targetFiles(release)
   for (const [file, kind] of [[files.coreLoader, 'loader'], [files.coreRunner, 'runner'], [files.bundle, 'bundle']]) {
     const source = fs.readFileSync(file, 'utf8')
     const updated = kind === 'loader' ? patchLoader(source, false) :
-      kind === 'bundle' ? patchRunner(patchLoader(source,true),true) : patchRunner(source,false)
+      kind === 'bundle' ? replaceOnce(patchRunner(patchLoader(source,true),true),packageCheck,quietCheck,'package notification') : patchRunner(source,false)
     if (updated !== source) fs.writeFileSync(file, updated, 'utf8')
   }
   verifyProviderGuard(release)
@@ -88,6 +92,7 @@ export function verifyProviderGuard(release) {
   if (!coreLoader.includes(wrapper) || !coreLoader.includes(marker)) throw new Error('Pi SDK provider guard registration missing')
   for (const [file, bundled] of [[files.coreRunner, false], [files.bundle, true]]) {
     const text = fs.readFileSync(file, 'utf8')
+    if(bundled&&!text.includes(quietCheck))throw new Error('Pi package notification guard missing')
     if(bundled&&!text.includes('registeredHandler='+bundleWrapper+','))throw new Error('Pi SDK bundled guard registration missing')
     const guardCount = (text.match(/trustedGuard\(\{\s*type\s*:/gu) ?? []).length
     if (!text.includes(marker) || !text.includes(missing) || guardCount !== 1 || (!text.includes('handler!==trustedGuard') && bundled) || (!/handler\s*===\s*trustedGuard/u.test(text) && !bundled)) {

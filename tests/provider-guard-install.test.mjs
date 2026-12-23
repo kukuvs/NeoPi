@@ -43,6 +43,7 @@ function fixture() {
     '    async emitBeforeProviderHeaders(headers) {'
   ].join('\n'))
   fs.writeFileSync(path.join(chunks, 'a.js'), [
+    'async checkForPackageUpdates(){if(process.env.PI_OFFLINE)return[];return[]}',
     'registeredHandler=(...args)=>handler(...args),',
     'emitBeforeProviderRequest(payload){let ctx=this.createContext(),currentPayload=payload;',
     'for(let{ext:ext2,handlers}of snapshotEventHandlers(this.extensions,"before_provider_request"))for(let handler of handlers)try{',

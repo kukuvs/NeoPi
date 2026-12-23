@@ -43,6 +43,8 @@ function save(f,data,force=false){
   fs.writeFileSync(stage,data,{flag:'wx'})
   fs.renameSync(stage,f)
 }
+// The installed engine owns Pi. Model discovery and explicit NeoPi updates stay available.
+process.env.PI_SKIP_VERSION_CHECK='1'
 Object.assign(process.env,{PI_CODING_AGENT_DIR:agent,PI_ARTIFACT_PROJECT_ROOT:join(local,'history'),NEOPI_SWARM_ROOT:swarm,CONTEXT_MODE_DATA_DIR:join(local,'context-mode'),
   NEOPI_BRIDGE:path('bridge.ts'),NEOPI_WORK:join(local,'work')})
 assert(!process.env.PI_SUBAGENT_AGENT,'Launch from a normal terminal')
@@ -181,4 +183,4 @@ if(action==='start'||action==='rpc'){
   process.exit(result.status??1)
 }
 assert(['doctor','setup','context','memory'].includes(action),'setup | doctor | start | rpc | context on|off | memory on|off')
-console.log(json({agent,work,roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))
+console.log(json({agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))

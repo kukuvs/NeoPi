@@ -1,17 +1,30 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "2.3.0"
+
+PACKAGE = json.loads((ROOT / "engine/package.json").read_text(encoding="utf-8"))
+VERSION = PACKAGE["version"]
+PI_VERSION = "1.10.0"
 OUT = ROOT / "dist" / f"NeoPi-{VERSION}.zip"
 
 
 def main() -> None:
+    lock = json.loads((ROOT / "engine/package-lock.json").read_text(encoding="utf-8"))
+    installer = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    if any(item["version"] != VERSION for item in (installer, lock, lock["packages"][""])):
+        raise SystemExit("NeoPi version mismatch")
+    for package in ("pi-coding-agent", "pi-ai", "pi-tui"):
+        name = "@earendil-works/" + package
+        if any(value != PI_VERSION for value in (PACKAGE["dependencies"][name],
+                lock["packages"][""]["dependencies"][name], lock["packages"]["node_modules/" + name]["version"])):
+            raise SystemExit("Unexpected Pi version for " + name)
     listed = (ROOT / "scripts/payload.txt").read_text(encoding="utf-8-sig").splitlines()
     expected = [line.strip() for line in listed if line.strip()]
     if expected != sorted(set(expected)):

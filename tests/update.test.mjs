@@ -136,39 +136,41 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
     assert.ok(records.length>0)
     assert.deepEqual(memory((db,ctx)=>db.list(ctx)),records)
   }
+  const initial=json(join(repo,'engine','package.json')).version
+  const next=initial.replace(/\d+$/,n=>String(Number(n)+1))
   run('install')
-  assert.equal(version(),'2.3.0')
+  assert.equal(version(),initial)
   studio(store,{action:'create',name:'outline',purpose:'Create an outline',
     tasks:['Summarize'],criteria:['Give citations.']})
   personalize('first','low')
   run('install')
-  check('2.3.0','first','low')
+  check(initial,'first','low')
   const lockfile=join(repo,'engine','package-lock.json')
   const originalLock=read(lockfile)
   const brokenLock=json(lockfile)
   brokenLock.packages[''].version='9.9.9'
   save(lockfile,brokenLock)
-  runRejected('update',/9\.9\.9|2\.3\.0/)
+  runRejected('update',/9\.9\.9/)
   save(lockfile,JSON.parse(originalLock))
-  check('2.3.0','first','low')
+  check(initial,'first','low')
   for(const name of ['package.json','package-lock.json']){
     const file=join(repo,'engine',name)
     const pkg=json(file)
-    assert.equal(pkg.version,'2.3.0')
-    pkg.version='2.3.1'
+    assert.equal(pkg.version,initial)
+    pkg.version=next
     if(pkg.packages)pkg.packages[''].version=pkg.version
     save(file,pkg)
   }
   run('update')
-  check('2.3.1','first','low')
+  check(next,'first','low')
   run('smoke')
   personalize('second','high')
-  check('2.3.1','second','high')
+  check(next,'second','high')
   const runningLock=join(home,'running.lock')
   fs.writeFileSync(runningLock,'{"pid":123,"action":"start"}\n',{flag:'wx'})
   try{runRejected('update',/busy/i)}finally{fs.unlinkSync(runningLock)}
-  check('2.3.1','second','high')
+  check(next,'second','high')
   run('rollback')
-  check('2.3.0','second','high')
+  check(initial,'second','high')
   run('smoke')
 })
