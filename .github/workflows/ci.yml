@@ -80,14 +80,23 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force .qa/deps | Out-Null
           Copy-Item engine/package*.json .qa/deps/
-          npm.cmd ci --prefix .qa/deps --ignore-scripts --no-fund --no-audit
+          # Cache tarballs explicitly before testing installs without network access.
+          $urls = (Get-Content engine/package-lock.json -Raw | ConvertFrom-Json -AsHashtable).packages.Values.resolved | Where-Object { $_ } | Sort-Object -Unique
+          if (!$urls -or ($urls | Where-Object { $_ -notmatch '^https://registry\.npmjs\.org/[-A-Za-z0-9@_./]+\.tgz$' })) { throw 'Unexpected dependency URL' }
+          for ($i = 0; $i -lt $urls.Count; $i += 20) {
+            $batch = $urls[$i..([Math]::Min($i + 19, $urls.Count - 1))]
+            npm.cmd cache add @batch --prefer-offline
+            if ($LASTEXITCODE) { throw 'Cannot populate offline cache' }
+          }
+          npm.cmd ci --prefix .qa/deps --ignore-scripts --no-fund --no-audit --offline
           if ($LASTEXITCODE) { throw 'Dependency install failed' }
           "NEOPI_TEST_NODE_MODULES=$PWD\.qa\deps\node_modules" >> $env:GITHUB_ENV
           "npm_config_offline=true" >> $env:GITHUB_ENV
       - name: Node tests including Swarm
         if: matrix.stage == 'tests'
         run: |
-          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.qa/tests.xml tests/*.test.mjs
+          powershell.exe -NoProfile -NonInteractive -Command 'Get-Process -Id $PID | Out-Null'
+          node --test --test-concurrency=2 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.qa/tests.xml tests/*.test.mjs
           if ($LASTEXITCODE) { throw 'Test suite failed' }
           [xml]$result = Get-Content .qa/tests.xml -Raw
           $count = @($result.SelectNodes('//testcase')).Count
