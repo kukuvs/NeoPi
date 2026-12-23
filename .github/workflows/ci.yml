@@ -251,7 +251,7 @@ jobs:
           test "$gitref" = "$GITHUB_SHA"
           name="NeoPi-$VERSION.zip"
           if [[ "$VERSION" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --latest=false --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes --title "NeoPi $VERSION · Windows" "dist/$name" "dist/$name.sha256"
           fi
@@ -259,5 +259,5 @@ jobs:
             .isDraft and (.isPrerelease == ($channel == "true")) and (.assets | length == 2) and
             any(.assets[]; .name == $name and .digest == $digest) and
             any(.assets[]; .name == ($name + ".sha256") and .digest == $checksum)'
-          if [[ "$VERSION" == *-* ]]; then gh release edit "$GITHUB_REF_NAME" --draft=false; else gh release edit "$GITHUB_REF_NAME" --draft=false --latest; fi
+          if [[ "$VERSION" == *-* ]]; then gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false; else gh release edit "$GITHUB_REF_NAME" --draft=false --latest=true; fi
           gh release view "$GITHUB_REF_NAME" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

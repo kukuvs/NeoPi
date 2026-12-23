@@ -47,6 +47,7 @@ test('stable GitHub release checks version, host, digest, size and paths without
   const mock=async()=>Response.json(info)
   assert.equal(await latest('2.2.0',mock),null)
   assert.equal((await latest('2.2.0-rc.1',mock)).version,'2.2.0')
+  assert.equal(await latest('3.0.0-rc.1',mock),null,'Stable updater must not downgrade a newer installed prerelease')
   const asset=await latest('2.1.0',mock)
   await assert.rejects(unpack(asset,dir,async()=>new Response('bad')),/digest/)
   await assert.rejects(unpack(asset,dir,async()=>Response.redirect('https://example.invalid/file')),/Untrusted/)
