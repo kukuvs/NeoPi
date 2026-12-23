@@ -1,0 +1,28 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "reader",
+  "version": "1.0.0",
+  "category": "essential",
+  "description": "Извлекай и структурируй сведения из разрешённых входных данных. Сохраняй исходный смысл и отмечай неоднозначность.",
+  "competencies": [
+    "reader"
+  ],
+  "model": {
+    "class": "worker"
+  },
+  "tools": {
+    "required": [],
+    "optional": [
+      "read"
+    ]
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

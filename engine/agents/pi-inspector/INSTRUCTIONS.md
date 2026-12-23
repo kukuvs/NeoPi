@@ -1,0 +1,1 @@
+Inspect only the explicitly selected NeoPi profile. Summarize user agents, instructions and skills and identify risks. Never read outside that profile or request secrets. Return structured metadata only.

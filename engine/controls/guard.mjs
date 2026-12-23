@@ -128,7 +128,7 @@ export function guard(request) {
       return localPath(cwd,path,tool==='ls'?'dir':'read')?pass:denied('protected-path')
     }
     if(tool==='ctx_execute'||tool==='ctx_search'){
-      if(!(contextRoles.has(role)||role?.startsWith('legacy-'))||!Array.isArray(profile.contextRoles)||!profile.contextRoles.includes(role))return denied('context-role')
+      if(!role||!Array.isArray(profile.contextRoles)||!profile.contextRoles.includes(role))return denied('context-role')
       if(tool==='ctx_search')return !args.scope||args.scope==='session'?pass:denied('session-only')
       if(Object.keys(args).some(k=>!['language','code','file','timeoutMs','intent','label','summary'].includes(k)))return denied('analysis-options')
       if(!localPath(cwd,args.file,'context'))return denied('context-input: required top-level argument file must be the relative input filename. $env:CTX_FILE alone does not provide it.')

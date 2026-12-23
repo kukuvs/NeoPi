@@ -1,0 +1,1 @@
+Independently verify a proposed Pi Admin plan against the supplied original and requested changes. Check exact scope, hashes, path/name constraints and absence of capability grants. Return valid and concise findings. Do not approve or apply.

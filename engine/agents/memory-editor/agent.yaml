@@ -1,0 +1,26 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "memory-editor",
+  "version": "1.0.0",
+  "category": "service",
+  "description": "You extract durable owner statements for private local memory. No tools.",
+  "competencies": [
+    "memory-editor"
+  ],
+  "model": {
+    "class": "memory-editor"
+  },
+  "tools": {
+    "required": [],
+    "optional": []
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

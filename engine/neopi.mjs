@@ -1,7 +1,9 @@
 import {readiness} from './runtime/readiness.mjs'
 import {materialize,roleRoot} from './runtime/generated.mjs'
-import {init} from './runtime/studio.mjs'
-import {initLegacyRoles} from './runtime/legacy-roles.mjs'
+import {renderPackages} from './runtime/package-runtime.mjs'
+import {migratePackages} from './runtime/package-migration.mjs'
+import {managePackage} from './runtime/package-admin.mjs'
+import {grantCommand} from './runtime/package-grants.mjs'
 import fs from 'node:fs'
 import {join,resolve,dirname,isAbsolute} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -71,24 +73,32 @@ if(['start','rpc'].includes(action)&&arg==='--'&&launchArgs[0]==='--reader-file'
   launchArgs.splice(0,2)
 }
 const admins=read(path('packs/admin-compatibility.json'))
-const adminRoles=read(path('packs/pi-admin.json')).roles
-assert.deepEqual(Object.keys(adminRoles).sort(),Object.keys(admins).sort())
-const basic=read(path('packs/essentials.json')).roles
-const names=[...Object.keys(admins),...Object.keys(basic)]
+const basic=['reader','writer','mini-analyst']
+const names=[...Object.keys(admins),...basic]
 const assignments=join(local,'assignments.json')
-const defaults={...admins,...Object.fromEntries(Object.keys(basic).map(n=>[n,{model:'openai/gpt-6-luna',thinking:'off'}]))}
+const defaults={...admins,...Object.fromEntries(basic.map(n=>[n,{model:'openai/gpt-6-luna',thinking:'off'}]))}
 save(assignments,json({contextMode:false,memoryAuto:false,memoryModel:defaults.reader.model,roles:defaults}))
 check(assignments)
 const config=read(assignments)
 assert(config.roles&&typeof config.roles==='object'&&!Array.isArray(config.roles),'Invalid role assignments')
-const pins=Object.fromEntries(names.map(name=>[name,modelPin(config.roles[name]??defaults[name])]))
+const basePins=Object.fromEntries(names.map(name=>[name,modelPin(config.roles[name]??defaults[name])]))
 const connectorPolicyFile=join(local,'connectors-policy.json')
 const connectorPolicy=fs.existsSync(connectorPolicyFile)?(check(connectorPolicyFile),read(connectorPolicyFile)):null
 if(connectorPolicy)assert(connectorPolicy.schemaVersion===1&&Array.isArray(connectorPolicy.grants),'Invalid local connector policy')
-process.env.NEOPI_MEMORY_MODEL=modelName(config.memoryModel??pins.reader.model)
-const customPins={}
-for(const [name,value] of Object.entries(config.roles)){
-  if(name.startsWith('user-'))customPins[name]=modelPin(value)
+process.env.NEOPI_MEMORY_MODEL=modelName(config.memoryModel??basePins.reader.model)
+if(action==='agent'&&arg!=='list'&&arg!=='status'){
+  const argv=process.argv.slice(3)
+  let result
+  if(arg==='migrate'){
+    const [,,mapping,confirmation]=argv
+    assert(['plan','apply'].includes(argv[1])&&mapping&&isAbsolute(mapping),'agent migrate plan|apply <absolute-mapping.json> [hash]')
+    check(mapping)
+    result=migratePackages(local,{rows:read(mapping),apply:argv[1]==='apply',confirmation})
+    if(result.applied)save(join(local,'package-settings','migration.complete'),result.confirmation,true)
+  }else if(arg==='permissions')result=grantCommand(local,argv.slice(1))
+  else result=managePackage(local,argv)
+  console.log(json(result))
+  process.exit(result?.ok===false?1:0)
 }
 if(action==='memory'){
   assert(['on','off'].includes(arg))
@@ -108,44 +118,20 @@ if(action==='context'){
 assert.equal(typeof config.contextMode,'boolean')
 save(join(agent,'settings.json'),json({defaultProvider:'openai',defaultModel:'gpt-6.1-sol',defaultThinkingLevel:'medium',packages:[],extensions:[]}))
 save(join(agent,'context-fold.json'),json({foldAt:0.45,coldFoldAt:0.45,tail:20000,foldStep:0.12,budgetFraction:0.75,budgetCap:200000,compact:'native'}))
-const {custom,legacy}=materialize(agent,output=>{
-for(const name of names){
-  const {model,thinking}=pins[name]
-  const purpose=basic[name]??adminRoles[name].instruction
-  const ctx=name==='mini-analyst'&&config.contextMode
-  const {entries:connectorEntries,tools:connectorTools,shell}=connectorRoleBindings(name,connectorPolicy?.grants??[])
-  const tools=[...(ctx?['ctx_execute','ctx_search']:[]),...connectorTools]
-  if(name==='reader'&&process.env.NEOPI_READER_FILE)tools.push('neopi_read')
-  if(!tools.length)tools.push('none')
-  const extensions=ctx?[path('selective.ts').replaceAll('\\','/')]:[]
-  const scopes=[...(ctx?['Context Mode is limited to analysis of explicitly assigned local files in the work folder.']:[]),...(connectorEntries.length?['Use only individually approved connector operations. No broader commands or destinations.']:['No network access, unlisted tools or direct writes.'])]
-  const scope=scopes.join(' ')||'Supplied data only. No tools, commands or direct writes.'
-  const definition=['---','name: '+name,'description: '+purpose,'model: '+model,'thinking: '+thinking,
-    'allowed-models: '+model,'allow-model-override: false','tools: '+tools.join(', '),
-    ...(ctx?['extensions: '+extensions.join(', ')]:[]),'skills: none','spawning: false','no-context-files: true','visible-to: root',
-    'mode: background','async: true','auto-exit: true','system-prompt: replace','session-mode: standalone',
-    'parent-close-policy: terminate','timeout: 300','---','',purpose,scope,''].join('\n')
-  save(join(output,'agents',name+'.md'),definition,true)
-  save(join(output,'policy/capabilities/roles',name+'.json'),json({schemaVersion:1,name,purpose,competencies:[purpose],taskTypes:[purpose],
-    defaultModel:model,defaultThinking:thinking,allowedModels:[model],tools,extensions,mcp:{servers:[],operations:{}},
-    authority:{environmentProfiles:['local'],shell},restrictions:[scope],
-    completionCriteria:['Return evidence, result and limitations to the coordinator.'],fallbackRoles:[],lens:{readOnly:!connectorEntries.some(x=>x.connector==='shell'||x.connector==='ssh'),writeScope:'none'}}),true)
-}
-
-const custom=init(agent,undefined,customPins,output)
-for(const name of custom)pins[name]=customPins[name]??pins.reader
-
-const legacy=initLegacyRoles(output,local,pins)
-return {custom,legacy}
-})
+const {rows,pins}=materialize(agent,output=>renderPackages(local,output,config,{...basePins,
+  coordinator:{model:config.coordinatorModel??'openai/gpt-6.1-sol',thinking:'medium'},
+  'memory-editor':{model:process.env.NEOPI_MEMORY_MODEL,thinking:'off'}},connectorPolicy?.grants??[]))
 const generated=roleRoot(agent)
-for(const name of legacy){
-  const contract=read(join(generated,'policy/capabilities/roles',name+'.json'))
-  pins[name]={model:contract.defaultModel,thinking:contract.defaultThinking}
-}
-for(const name of ['coordinator',...Object.keys(pins)])profileInstructions(local,name,true)
+const workers=Object.keys(pins)
+for(const name of ['coordinator',...workers])profileInstructions(local,name,true)
 process.env.NEOPI_STUDIO_PINS=JSON.stringify(pins)
-process.env.NEOPI_STUDIO_ROLES=JSON.stringify(['coordinator',...names,...custom,...legacy])
+process.env.NEOPI_STUDIO_ROLES=JSON.stringify(['coordinator',...workers])
+for(const row of rows){
+ if(!['READY','DEGRADED'].includes(row.status))continue
+ const [provider,model]=row.model.split('/')
+ if(!isOutboundAllowed({}, {profile:local,role:row.id,instructions:resolveOutboundInstructions(local,row.id),provider,model}).ok)row.status='PENDING_APPROVAL'
+}
+if(action==='agent'){console.log(json(rows));process.exit(0)}
 const {getEffectiveAgentDefinitions}=await import('./swarm/src/agents/definitions.ts')
 const {getCapabilityCatalog}=await import('./swarm/src/agents/capability-catalog.ts')
 const {resolveLaunchCapabilityBinding}=await import('./swarm/src/launch/capability-binding.ts')
@@ -158,7 +144,7 @@ else delete process.env.NEOPI_LAUNCH_CWD
 assert(fs.statSync(work).isDirectory(),'Invalid project directory')
 process.env.NEOPI_WORK=work
 const catalog=getCapabilityCatalog({cwd:work,callerAgent:null,callerSpawnable:true})
-assert.deepEqual(getEffectiveAgentDefinitions(work,{includeDisabled:true}).map(x=>x.name).sort(),[...names,...custom,...legacy].sort())
+assert.deepEqual(getEffectiveAgentDefinitions(work,{includeDisabled:true}).map(x=>x.name).sort(),[...workers].sort())
 assert.deepEqual(catalog.map(x=>x.name).sort(),getEffectiveAgentDefinitions(work).map(x=>x.name).sort())
 const effectiveDefinitions=getEffectiveAgentDefinitions(work)
 const connectorGrants=connectorPolicy
@@ -169,8 +155,8 @@ for(const def of effectiveDefinitions){
   const declared=String(def.tools??'').split(',').map(x=>x.trim()).filter(x=>x.startsWith('neopi_connector_'))
   assert(granted.every(x=>declared.includes(x))&&declared.every(x=>granted.includes(x)),`Connector tool definition mismatch for ${def.name}`)
 }
-const legacyContext=legacy.some(name=>read(join(generated,'policy/capabilities/roles',name+'.json')).tools?.includes('ctx_search'))
-const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','extensions/neopi-ui/index.ts','extensions/neopi-welcome.ts','extensions/neopi-admin.ts','extensions/neopi-documents.ts','extensions/neopi-extras.ts','extensions/neopi-orca.ts','extensions/neopi-utilities.ts',...(legacyContext?['selective.ts']:[]),'bridge.ts']
+const hasContext=workers.some(name=>read(join(generated,'policy/capabilities/roles',name+'.json')).tools?.includes('ctx_search'))
+const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','extensions/neopi-ui/index.ts','extensions/neopi-welcome.ts','extensions/neopi-admin.ts','extensions/neopi-documents.ts','extensions/neopi-extras.ts','extensions/neopi-orca.ts','extensions/neopi-utilities.ts','extensions/neopi-packages.ts',...(hasContext?['selective.ts']:[]),'bridge.ts']
 const args=[cli,'--no-extensions','--no-context-files','--no-skills','--no-mcp','--no-prompt-templates',
   ...extensions.flatMap(f=>['-e',path(f)])]
 if(action==='start'||action==='rpc'){
@@ -193,4 +179,4 @@ if(action==='start'||action==='rpc'){
   process.exit(result.status??1)
 }
 assert(['doctor','setup','context','memory'].includes(action),'setup | doctor | start | rpc | context on|off | memory on|off')
-console.log(json({readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))
+console.log(json({packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))

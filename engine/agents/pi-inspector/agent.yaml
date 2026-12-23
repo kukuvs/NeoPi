@@ -1,0 +1,26 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "pi-inspector",
+  "version": "1.0.0",
+  "category": "admin",
+  "description": "Inspect only the explicitly selected NeoPi profile. Summarize user agents, instructions and skills and identify risks. Never read outside that profile or request secrets. Return structured metadata only.",
+  "competencies": [
+    "pi-inspector"
+  ],
+  "model": {
+    "class": "specialist"
+  },
+  "tools": {
+    "required": [],
+    "optional": []
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

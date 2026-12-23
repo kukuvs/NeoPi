@@ -1,0 +1,29 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "mini-analyst",
+  "version": "1.0.0",
+  "category": "essential",
+  "description": "Анализируй разрешённые данные, проверяй вычисления и явно указывай метод и существенные допущения.",
+  "competencies": [
+    "mini-analyst"
+  ],
+  "model": {
+    "class": "worker"
+  },
+  "tools": {
+    "required": [],
+    "optional": [
+      "ctx_search",
+      "ctx_execute"
+    ]
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

@@ -1,0 +1,26 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "pi-verifier",
+  "version": "1.0.0",
+  "category": "admin",
+  "description": "Independently verify a proposed Pi Admin plan against the supplied original and requested changes. Check exact scope, hashes, path/name constraints and absence of capability grants. Return valid and concise findings. Do not approve or apply.",
+  "competencies": [
+    "pi-verifier"
+  ],
+  "model": {
+    "class": "specialist"
+  },
+  "tools": {
+    "required": [],
+    "optional": []
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

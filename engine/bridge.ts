@@ -7,12 +7,12 @@ import {readJournal} from './swarm/src/task-graph/journal.ts'
 import {join} from 'node:path'
 import {readFileSync} from 'node:fs'
 import {registerStudio,instructions} from './runtime/studio.mjs'
-import {roleInstructions} from './runtime/legacy-roles.mjs'
-import {legacyRoleAccess} from './runtime/legacy-roles.mjs'
+import {effectivePackage,loadContext} from './runtime/packages.mjs'
+import {legacyRoleAccess} from './runtime/import-grants.mjs'
 import {installMemory} from './runtime/memory-engine.mjs'
 import {profileInstructions,profileRoot} from './profile.mjs'
 import {memoryBinding} from './memory-binding.mjs'
-import {assertOutboundAllowed,coordinatorInstructions} from './outbound.mjs'
+import {assertOutboundAllowed,coordinatorBody} from './outbound.mjs'
 import {registerCapabilities,createConnectorEngine,registerConnectorTools} from './capabilities.mjs'
 import {compose,canDelegate,readRules,policyInventory} from './core/prompt.mjs'
 import {registerPolicies} from './extensions/neopi-policy.ts'
@@ -26,7 +26,7 @@ export default function neoPiBridge(pi:any){
   const lead=role==='coordinator'
   let lastPolicyView:any
   if(lead){registerStudio(pi,agentDir);registerPolicies(pi,()=>lastPolicyView)}
-  const coordinatorTools=['neopi_policy','neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin']
+  const coordinatorTools=['neopi_policy','neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin','neopi_packages']
   let connectorTools:string[]=[]
   const operationTypes=new Map<string,string>()
   if(lead)pi.on('session_start',()=>{
@@ -35,15 +35,15 @@ export default function neoPiBridge(pi:any){
   if(lead && process.env.NEOPI_SMOKE==='1')pi.on('session_start',()=>{
     process.stderr.write('NEOPI_ACTIVE '+JSON.stringify(pi.getActiveTools())+'\n')
   })
-  const leadText=coordinatorInstructions
-  const body=lead?leadText:role.startsWith('user-')?instructions(agentDir,role):role.startsWith('legacy-')?roleInstructions(roleRoot(agentDir),role):
+  const leadText=coordinatorBody(profileRoot())
+  const body=lead?leadText:role.startsWith('user-')&&!effectivePackage(profileRoot(),role)?instructions(agentDir,role):
     readFileSync(join(roleRoot(agentDir),'agents',role+'.md'),'utf8').match(/^---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/)?.[1]?.trim()
   if(!body)throw Error('Missing role binding')
   const personal=profileInstructions(profileRoot(),role).trim()
-  let legacyTools:string[]=[]
-  if(role.startsWith('legacy-')){
+  let packageTools:string[]=[]
+  if(!lead){
     const file=join(roleRoot(agentDir),'policy','capabilities','roles',role+'.json')
-    if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));legacyTools=Array.isArray(contract.tools)?contract.tools:[]}
+    if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));packageTools=Array.isArray(contract.tools)?contract.tools:[]}
   }
   if(role==='reader'&&process.env.NEOPI_READER_FILE){
     const definition=JSON.parse(readFileSync(join(roleRoot(agentDir),'policy','capabilities','roles','reader.json'),'utf8'))
@@ -51,15 +51,16 @@ export default function neoPiBridge(pi:any){
     registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
   }
   const capabilityMap:Record<string,string>={neopi_read:'workspace.read',neopi_grep:'workspace.grep',neopi_find:'workspace.find',neopi_ls:'workspace.list',neopi_write:'workspace.write',neopi_edit:'workspace.edit',neopi_code_search:'code.search',neopi_git_read:'git.read',neopi_role_memory:'memory.role.read',ctx_search:'context.search'}
-  const capIds=legacyTools.map(x=>capabilityMap[x]).filter(Boolean)
+  const capIds=(role==='reader'&&process.env.NEOPI_READER_FILE?packageTools.filter(x=>x!=='neopi_read'):packageTools).map(x=>capabilityMap[x]).filter(Boolean)
   if(capIds.length){
-    const access=role.startsWith('legacy-')?legacyRoleAccess(agentDir,role):{requests:capIds,capabilities:[],paths:[]}
+    const accessFile=join(roleRoot(agentDir),'access-'+role+'.json')
+    const access=existsSync(accessFile)?JSON.parse(readFileSync(accessFile,'utf8')):legacyRoleAccess(agentDir,role)
     const assigned=access.paths
     const installed=['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','memory.role.read']
     registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:access.requests,installed,policy:capIds,approved:access.capabilities,assignedPaths:assigned})
   }
   const connectorPolicyFile=join(profileRoot(),'connectors-policy.json')
-  if(existsSync(connectorPolicyFile)&&!role.startsWith('legacy-')){
+  if(existsSync(connectorPolicyFile)){
     const connectorPolicy=JSON.parse(readFileSync(connectorPolicyFile,'utf8'))
     if(connectorPolicy?.schemaVersion!==1||!Array.isArray(connectorPolicy.grants))throw Error('Invalid local connector policy')
     const connectorEngine=createConnectorEngine({role,grants:connectorPolicy.grants,policyFile:connectorPolicyFile})
@@ -78,7 +79,9 @@ export default function neoPiBridge(pi:any){
   pi.on('before_agent_start',(e:any)=>{
     const profile=profileRoot()
     const follow=/^(?:продолж|дальше|теперь|тогда|там |ещ[её]|повтор|continue|then |now |resume|retry)/iu.test(e.prompt.trim())
-    context={profile,role,body,personal,cwd:process.cwd(),prompt:e.prompt,previous:follow?previous:''}
+    const pkg=effectivePackage(profile,role)
+    const extra=pkg?loadContext(pkg,profile,e.prompt).slice(pkg.instructions.length):''
+    context={profile,role,body:body+extra,personal,cwd:process.cwd(),prompt:e.prompt,previous:follow?previous:''}
     const compiled=compose({...context,tool:follow?lastTool:'',args:follow?{operation:lastOperation}:{}})
     if(lead)lastPolicyView=policyInventory(compiled.diagnostics)
     presented.clear()
@@ -127,7 +130,7 @@ export default function neoPiBridge(pi:any){
     if(lead&&coordinatorTools.includes(e.toolName))return
     if(role==='reader'&&e.toolName==='neopi_read'&&process.env.NEOPI_READER_FILE&&e.input.path===process.env.NEOPI_READER_FILE)return
     if(!lead&&role==='mini-analyst'&&['ctx_execute','ctx_search'].includes(e.toolName))return
-    if(!lead&&role.startsWith('legacy-')&&legacyTools.includes(e.toolName))return
+    if(!lead&&packageTools.includes(e.toolName)&&!(role==='reader'&&process.env.NEOPI_READER_FILE&&e.toolName==='neopi_read'))return
     if(connectorTools.includes(e.toolName))return
     return {block:true,reason:'Outside the NeoPi Studio capability set.'}
   })

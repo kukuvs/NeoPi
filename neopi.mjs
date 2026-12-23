@@ -101,7 +101,7 @@ if(official){
     localPackage=fs.realpathSync.native(resolve(folder));cliArgs=['update']
   }else if(cmd==='--version')cliArgs=['version']
   else if(cmd==='login'&&!option)cliArgs.push('chatgpt')
-  else if(cmd&&!['start','status','version','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
+  else if(cmd&&!['start','status','version','agent','pre-update','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
 }
 const [action='start',arg]=cliArgs
 const requested=process.env.NEOPI_HOME || (fs.existsSync(join(root,'active.json'))?root:join(homedir(),'.neopi'))
@@ -152,7 +152,7 @@ function verify(id){
   return dir
 }
 function run(dir,command,where=profile,quiet=false){
-  const args=command==='smoke'?['smoke.mjs']:command==='admin'?['admin.mjs',...cliArgs.slice(1)]:['neopi.mjs',command,...(['start','rpc'].includes(command)?cliArgs.slice(1):arg?[arg]:[])]
+  const args=command==='smoke'?['smoke.mjs']:command==='admin'?['admin.mjs',...cliArgs.slice(1)]:['neopi.mjs',command,...(['start','rpc','agent'].includes(command)?cliArgs.slice(1):arg?[arg]:[])]
   const result=spawnSync(process.execPath,args,{cwd:dir,stdio:quiet?['ignore','ignore','inherit']:'inherit',
     env:{...process.env,NEOPI_PROFILE_DIR:where},windowsHide:true})
   if(result.error)throw result.error
@@ -241,7 +241,7 @@ async function main(){
   assert(!inside(root,home)||root===home||inside(join(root,'.qa'),home),'Keep your profile outside the source tree')
   assert(home!==homedir()&&home!==resolve(home,'..'),'Use a dedicated directory')
   if(action!=='install')assert(fs.existsSync(selection),'Run node neopi.mjs install first')
-  if(['install','update','rollback'].includes(action)&&fs.existsSync(selection))
+  if(['install','update','pre-update','rollback'].includes(action)&&fs.existsSync(selection))
     assert(fs.existsSync(profile),'Profile missing; refusing to change the installation')
   if(action==='install'&&!fs.existsSync(selection)){
     const entries=fs.existsSync(home)?fs.readdirSync(home):[]
@@ -313,9 +313,10 @@ async function main(){
       console.log(json({neoPi:pkg.version,pi:pkg.dependencies['@earendil-works/pi-coding-agent']}))
       return
     }
-    if(['onboard','connectors','admin'].includes(action)){
+    if(['onboard','connectors','admin','agent'].includes(action)){
       const engine=verify(state.current)
       assert(fs.realpathSync.native(profile)===profile,'Unsafe profile')
+      if(action==='agent')return run(engine,'agent')
       if(action==='admin')return run(engine,'admin')
       if(action==='connectors'){
         const {runConnectors}=await import(pathToFileURL(join(engine,'connectors.mjs')))
@@ -328,12 +329,16 @@ async function main(){
     let source=localPackage??root
     const auto=action==='start'&&read(join(profile,'assignments.json')).autoUpdate===true
     if(action==='update')assert(!arg||['--github','--check'].includes(arg),'update [--github|--check]')
-    if(auto||action==='update'&&arg){
-      const {latest,unpack}=await import('./releases.mjs')
+    if(action==='pre-update'){
+      assert(!arg||arg==='--check','pre-update [--check]')
+      console.warn('NeoPi prerelease channel: unstable builds. Back up your profile before installing.')
+    }
+    if(auto||action==='pre-update'||action==='update'&&arg){
+      const {latest,latestPrerelease,unpack}=await import('./releases.mjs')
       const installed=read(join(verify(state.current),'package.json')).version
       let asset
       try{
-        asset=await latest(installed)
+        asset=await (action==='pre-update'?latestPrerelease:latest)(installed)
         if(asset&&arg!=='--check'){
           staging=fs.mkdtempSync(join(home,'.download-'))
           await unpack(asset,staging)
@@ -345,7 +350,7 @@ async function main(){
       }
       if(!auto&&(!asset||arg==='--check')){console.log(json({installed,available:asset?.version??null}));return}
     }
-    if(['install','update','rollback'].includes(action)||source!==root){
+    if(['install','update','pre-update','rollback'].includes(action)||source!==root){
       const id=action==='rollback'?state.previous:await stage(source)
       assert(id,'No previous release')
       const dir=verify(id)

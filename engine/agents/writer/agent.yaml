@@ -1,0 +1,26 @@
+{
+  "schema": "neopi.agent/v1",
+  "id": "writer",
+  "version": "1.0.0",
+  "category": "essential",
+  "description": "Формулируй ясные тексты по проверенным сведениям. Сохраняй их смысл и ограничения; результат остаётся черновиком.",
+  "competencies": [
+    "writer"
+  ],
+  "model": {
+    "class": "worker"
+  },
+  "tools": {
+    "required": [],
+    "optional": []
+  },
+  "skills": {
+    "required": [],
+    "optional": []
+  },
+  "mcp": {
+    "required": [],
+    "optional": []
+  },
+  "policies": []
+}

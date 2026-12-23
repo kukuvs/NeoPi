@@ -5,10 +5,11 @@ import {auditScript} from './controls/ps-audit.mjs'
 import {resolve} from 'node:path'
 export default function neoPiContext(pi:any) {
   const role=process.env.PI_SUBAGENT_AGENT
-  if(role!=='mini-analyst'&&!(role?.startsWith('legacy-')))return
+  if(!role)return
   const bound=loadChildCapabilityGuard()
   const ext=resolve(process.env.NEOPI_BRIDGE!,'..','selective.ts')
-  if(!bound||!bound.contract.extensions.some(p=>resolve(p)===ext)||!bound.contract.tools.includes('ctx_search'))throw Error('Missing Context Mode binding')
+  if(!bound?.contract.tools.includes('ctx_search'))return
+  if(!bound.contract.extensions.some(p=>resolve(p)===ext)||!bound.contract.tools.includes('ctx_search'))throw Error('Missing Context Mode binding')
   mode(new Proxy(pi,{get(target,key) {
     if(key==='on')return (event:string,fn:any)=>{
       if(event==='before_agent_start')target.on(event,async(e:any,ctx:any)=>{await fn({...e,prompt:''},ctx)})
