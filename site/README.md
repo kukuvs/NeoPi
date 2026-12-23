@@ -7,7 +7,7 @@ npm ci --prefix site --ignore-scripts
 node site/build.mjs
 ```
 
-Open `.qa/pages/index.html` or `.qa/pages/en.html`. The GitHub Pages workflow runs manually. Select GitHub Actions as the Pages source before using it. Only the generated site is deployed. The CLI is distributed separately through GitHub Releases.
+Open `.qa/pages/index.html` or `.qa/pages/en.html`. NeoPi CI deploys the generated site after successful checks on master. Use Run workflow on master to redeploy. Select GitHub Actions as the Pages source. The CLI is distributed separately through GitHub Releases.
 
 ## Rebuild the demo
 

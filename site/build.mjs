@@ -3,6 +3,7 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 
 const root=path.resolve(import.meta.dirname,'..')
+const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version
 const out=path.resolve(process.argv[2]||path.join(root,'.qa/pages'))
 const MarkdownIt=createRequire(import.meta.url)('markdown-it')
 const md=new MarkdownIt({html:false})
@@ -74,7 +75,7 @@ for(const en of [false,true]){
   links(tokens)
   const html=md.renderer.render(tokens,md.options,d.env).replace(/<table>/g,'<div class="table"><table>').replace(/<\/table>/g,'</table></div>')
   const hero=d.id==='overview'?`<section class="hero">
-   <div class="tag">NEOPI &nbsp; / &nbsp; 2.5.0 &nbsp; + &nbsp; WINDOWS</div>
+   <div class="tag">NEOPI &nbsp; / &nbsp; ${version} &nbsp; + &nbsp; WINDOWS</div>
    <h1>${tr('Команда агентов<br><span>в вашем терминале</span>','Your agent team<br><span>in the terminal</span>')}</h1>
    <p>${tr('Соберите команду в диалоге. Назначьте модели, задайте правила и следите за работой агентов в одной боковой панели.','Build your team in chat. Choose models, set boundaries and follow each agent’s progress in one sidebar.')}</p>
    <div class="actions"><a href="${page('install',en)}">${tr('Установить NeoPi','Install NeoPi')} &nbsp; →</a><a href="${page('teams',en)}">${tr('Первая задача','Try a task')}</a></div>
@@ -89,7 +90,7 @@ for(const en of [false,true]){
 <span class="crumb">${tr('Документация','Docs')} &nbsp; / &nbsp; <b>${d.title}</b></span>
 <div class="search"><input id="q" type="search" autocomplete="off" aria-label="${tr('Поиск','Search')}" placeholder="${tr('Поиск по документации','Search the docs')}"><kbd>Ctrl K</kbd><div id="results"></div></div>
 <a class="lang" href="${page(d.id,!en)}">${en?'RU':'EN'}</a><a class="git" href="${repo}">GitHub ↗</a></header>
-<article>${hero}${html}<footer>NeoPi · 2.5.0 &nbsp; / &nbsp; <a href="${repo}/blob/master/${d.source}">${tr('Исходник на GitHub','View source on GitHub')}</a></footer></article></main></body></html>`
+<article>${hero}${html}<footer>NeoPi · ${version} &nbsp; / &nbsp; <a href="${repo}/blob/master/${d.source}">${tr('Исходник на GitHub','View source on GitHub')}</a></footer></article></main></body></html>`
   fs.writeFileSync(path.join(out,page(d.id,en)),result)
  }
 }

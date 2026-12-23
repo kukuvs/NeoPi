@@ -34,4 +34,12 @@ The audit checks source-tree composition and safety. Tests run the Node.js suite
 - Include Node and NeoPi versions, exact steps, and check results in the change description. State skipped scenarios separately.
 - For installer changes, check clean install, upgrade from the prior release, preservation of user files, and rollback. Use synthetic data.
 
+## Release workflow
+
+[NeoPi CI](https://github.com/kukuvs/NeoPi/actions/workflows/ci.yml) scans history for secrets, runs Windows tests, builds the ZIP and site, and checks a fresh install, upgrade from 2.3.2 and rollback. Branch pushes and pull requests into master run checks. Artifacts include JUnit reports for 7 days and the Windows ZIP with SHA-256 for 14 days. Successful master runs deploy the site, including manual runs.
+
+1. Align package.json, engine/package.json and both root version fields in engine/package-lock.json. Update the changelog and download links in both READMEs.
+2. Merge after checks pass and verify master. Tag the tested master commit with `vX.Y.Z` and push that tag alone. The version must advance the latest stable release.
+3. Check [GitHub Releases](https://github.com/kukuvs/NeoPi/releases) and `pi update --check`. Only tag pushes publish. CI repeats checks, attests the tested ZIP and verifies both draft assets before publishing. If a draft remains, inspect the failure and assets before retrying. Never move a published tag.
+
 [Architecture](architecture.md) · [Manual check](../../GUIDE.en.md)
