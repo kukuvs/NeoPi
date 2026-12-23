@@ -61,4 +61,4 @@ node neopi.mjs start
 
 </details>
 
-[Первая команда агентов →](agents.md) · [Если что-то пошло не так](troubleshooting.md)
+[Первая команда агентов →](teams.md) · [Если что-то пошло не так](troubleshooting.md)
