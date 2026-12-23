@@ -20,7 +20,7 @@ for(const key of Object.keys(env))if(/^(PI_|NEOPI_|OPENAI_|ANTHROPIC_|NODE_OPTIO
 Object.assign(env,{NEOPI_HOME:home,PI_OFFLINE:'1',npm_config_offline:'true'})
 let launcher=join(source,'neopi.mjs')
 function run(args,fail=false){
-  const result=spawnSync(process.execPath,[launcher,...args],{cwd:temp,env,encoding:'utf8',timeout:120000,windowsHide:true})
+  const result=spawnSync(process.execPath,[launcher,...args],{cwd:temp,env,encoding:'utf8',timeout:process.env.GITHUB_ACTIONS==='true'?360000:120000,windowsHide:true})
   if(result.error)throw result.error
   assert.equal(result.status===0,!fail,args.slice(0,2).join(' ')+' '+result.stdout+result.stderr)
   return result.stdout

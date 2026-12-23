@@ -16,8 +16,19 @@ const repo=path.resolve(import.meta.dirname,'..')
 assert(![oldRoot,newRoot,repo].some(x=>x===home||x.startsWith(home+path.sep)))
 const env={...process.env,NEOPI_HOME:home};for(const k of Object.keys(env))if(/^(?:PI_|OPENAI_|ANTHROPIC_|NEOPI_(?!HOME$))/i.test(k))delete env[k]
 const hash=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-function node(root,args,ok=true){const r=spawnSync(process.execPath,[path.join(root,'neopi.mjs'),...args],{cwd:root,env,encoding:'utf8',windowsHide:true,timeout:120000});if(ok&&r.status!==0)throw Error(`${args.join(' ')} failed (${r.status})\n${r.stdout}\n${r.stderr}`);return r}
-function cli(args,ok=true){const r=spawnSync(process.execPath,[path.join(home,'neopi.mjs'),...args],{cwd:home,env,encoding:'utf8',windowsHide:true,timeout:120000});if(ok&&r.status!==0)throw Error(`${args.join(' ')} failed (${r.status})\n${r.stdout}\n${r.stderr}`);return r}
+function node(root,args,ok=true,environment=env){
+  const step=(environment===env?'edited':'clean')+' / '+args[0]
+  console.time(step)
+  const r=spawnSync(process.execPath,[path.join(root,'neopi.mjs'),...args],{
+    cwd:root,env:environment,encoding:'utf8',windowsHide:true,
+    timeout:process.env.GITHUB_ACTIONS==='true'?360000:120000
+  })
+  console.timeEnd(step)
+  if(r.error)throw r.error
+  if(r.status===null || (ok && r.status!==0))throw Error(step+' failed ('+(r.signal||r.status)+')\n'+r.stdout+'\n'+r.stderr)
+  return r
+}
+function cli(args,ok=true){return node(home,args,ok)}
 function put(rel,text){const file=path.join(home,...rel.split('/'));fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text)}
 function sha(rel){return hash(path.join(home,...rel.split('/')))}
 function checkStatus(){cli(['status']);cli(['doctor'])}
@@ -48,7 +59,7 @@ try{
 
   // Separate clean home: exercise rollback where no user files have changed.
   const clean=path.join(temp,'clean home with spaces ё'),cleanEnv={...env,NEOPI_HOME:clean}
-  const cleanRun=(root,args,ok=true)=>{const r=spawnSync(process.execPath,[path.join(root,'neopi.mjs'),...args],{cwd:root,env:cleanEnv,encoding:'utf8',windowsHide:true,timeout:120000});if(ok&&r.status!==0)throw Error(`${args.join(' ')} failed (${r.status})\n${r.stdout}\n${r.stderr}`);return r}
+  const cleanRun=(root,args)=>node(root,args,true,cleanEnv)
   cleanRun(oldRoot,['install']);const oldClean=JSON.parse(fs.readFileSync(path.join(clean,'active.json'),'utf8')).current
   cleanRun(newRoot,['update']);cleanRun(clean,['rollback'])
   assert.equal(JSON.parse(fs.readFileSync(path.join(clean,'active.json'),'utf8')).current,oldClean)
