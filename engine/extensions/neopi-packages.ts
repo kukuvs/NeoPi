@@ -46,7 +46,7 @@ export function initNeoPiPackages(pi: any, profile: string, operation = managePa
     } },
     async execute(_id: string, a: any, signal?: AbortSignal, _update?: any, ctx?: any) {
       signal?.throwIfAborted()
-      if (a?.action === 'list') { try { return answer({ok:true, agents:registry(profile)}) } catch { return answer({ok:false,error:'Registry unavailable'}) } }
+      if (a?.action === 'list') { try { const rows=registry(profile).filter(x=>!a.id||x.id===a.id); return answer({ok:true,total:rows.length,agents:rows.slice(0,12)}) } catch { return answer({ok:false,error:'Registry unavailable'}) } }
       let args: string[]
       try { args = argumentsFor(a) } catch { return answer({ok:false,error:'Invalid operation'}) }
       if (!ctx?.hasUI || typeof ctx.ui?.confirm !== 'function') return answer({ok:false,error:'Local confirmation required'})

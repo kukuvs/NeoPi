@@ -16,7 +16,7 @@ import {assertOutboundAllowed,coordinatorBody} from './outbound.mjs'
 import {registerCapabilities,createConnectorEngine,registerConnectorTools} from './capabilities.mjs'
 import {compose,canDelegate,readRules,policyInventory} from './core/prompt.mjs'
 import {registerPolicies} from './extensions/neopi-policy.ts'
-import {bindInstructions} from './outbound.mjs'
+import {withSessionInstructions,bindInstructions} from './outbound.mjs'
 import {existsSync} from 'node:fs'
 
 export default function neoPiBridge(pi:any){
@@ -71,9 +71,9 @@ export default function neoPiBridge(pi:any){
   installMemory(pi,memoryBinding())
   let current=contract(''),previous='',lastTool='',lastOperation='',delegate=true
   const presented=new Set<string>()
-  let context:any
+  let context:any, sessionInstructions=""
   let bound=bindInstructions(profileRoot(),role,body+addition)
-  pi.on('session_start',()=>{previous='';lastTool='';lastOperation=''})
+  pi.on('session_start',()=>{previous='';lastTool='';lastOperation='';sessionInstructions=''})
 
   pi.on('input',(e:any)=>{if(lead&&e.source!=='extension')current=contract(e.text);return {action:'continue'}})
   pi.on('before_agent_start',(e:any)=>{
@@ -91,12 +91,13 @@ export default function neoPiBridge(pi:any){
     previous=((follow?previous+' ':'')+e.prompt).slice(-3200)
     lastTool='';lastOperation=''
     bound=bindInstructions(profile,role,body+addition)
-    return {systemPrompt:e.systemPrompt+'\n[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)}
+    sessionInstructions='[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)
+    return {systemPrompt:e.systemPrompt+'\n'+sessionInstructions}
   })
   const outboundGuard=(e:any,ctx:any)=>{
     if(bound!==bindInstructions(profileRoot(),role,body+addition))throw Error('Policy changed. Review /permissions before continuing.')
-    if(!JSON.stringify(e.payload).includes('[NEOPI_STUDIO]'))throw Error('Missing NeoPi instructions')
-    return assertOutboundAllowed(e.payload,{profile:profileRoot(),role,instructions:bound,provider:ctx.model?.provider,model:ctx.model?.id})
+    const payload=withSessionInstructions(e.payload,sessionInstructions)
+    return assertOutboundAllowed(payload,{profile:profileRoot(),role,instructions:bound,provider:ctx.model?.provider,model:ctx.model?.id})
   }
   ;(outboundGuard as any)[Symbol.for('neopi.outbound.guard.v1')]=true
   pi.on('before_provider_request',outboundGuard)

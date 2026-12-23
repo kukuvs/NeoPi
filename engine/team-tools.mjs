@@ -6,9 +6,21 @@ const str = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: 
 const item = { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, text: str(240) } }
 const task = { type: 'object', additionalProperties: false, required: ['role', 'prompt'], properties: {
   role: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, prompt: str(2700), title: str(90), owner: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
-  dependencies: { type: 'array', maxItems: 8, items: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } },
+  dependencies: { description:'Use task-1, task-2, etc. in array order. Each must reference another task in this plan.', type: 'array', maxItems: 8, items: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } },
 } }
 const response = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], details: data, ...(isError ? { isError: true } : {}) })
+
+// Graph ids are assigned by the coordinator. Resolve a unique named dependency
+// before opening a graph, so invalid input never creates a partial objective.
+export function taskDependencies(tasks,index){
+  const current=tasks[index]
+  const ids=(current.dependencies??[]).map(name=>{
+    const candidates=tasks.map((t,i)=>({t,i})).filter(({t,i})=>name==='task-'+(i+1)||t.owner===name||t.role===name)
+    if(candidates.length!==1||candidates[0].i===index) throw Error('Unknown, ambiguous or self dependency. Use a unique task-N id in array order.')
+    return 'task-'+(candidates[0].i+1)
+  })
+  return [...new Set(ids)]
+}
 
 export const consentPreflight = (roles, ctx) => {
     const profile = process.env.NEOPI_PROFILE_DIR
@@ -60,7 +72,7 @@ export function registerTeamTools(pi, invoke, approveRole) {
         return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. Stop here and report the exact issue. Do not create a blocker graph, evidence or a resume command. No team graph changes were made. For no_consent use /permissions <role> and retry only after owner approval. For unavailable models check /login and /model.`, blocked }, true)
       }
       const status = await run(call, { action: 'status' }, signal, ctx); const revision = status.details?.revision ?? 0
-      const packets = args.tasks.map((t, i) => ({ ...t, id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
+      const packets = args.tasks.map((t, i) => ({ ...t, dependencies:taskDependencies(args.tasks,i), id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
       const children = packets.map(t => ({ id: t.id, title: t.title, description: t.prompt.slice(0, 480), goal: t.goal, scope: t.scope, constraints: [], inputs: [], outputs: t.outputs, criteria: t.criteria, parent: args.objective, dependencies: t.dependencies ?? [], required: true, reason: 'Assigned by coordinator for this objective.' }))
       const rootGoal = args.goal
       let r = await run(call, { action: 'open', objective: args.objective, expectedRevision: revision, packet: { id: args.objective, title: rootGoal.slice(0, 90), description: rootGoal.slice(0, 480), goal: rootGoal, scope: args.scope ?? 'Use the supplied task text; no files are required.', constraints: [], inputs: [], outputs: [{ id: 'decision', text: 'A supported combined result.' }], criteria: [{ id: 'completion', text: 'Required task results are independently checked and accurately summarized.' }] }, children }, signal, ctx)

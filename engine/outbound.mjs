@@ -114,3 +114,23 @@ export function assertOutboundAllowed(payload, options) {
     const error = new Error(`Outbound request blocked (${result.reason})`+(detail?' mismatch: '+detail:'')); error.code='NEOPI_OUTBOUND_BLOCKED'; error.reason=result.reason; throw error }
   return clean
 }
+
+// An asynchronous worker receipt can trigger another turn without before_agent_start.
+// Restore only the cached policy from the current session, before the final scan.
+export function withSessionInstructions(payload,block){
+  if(!block?.startsWith('[NEOPI_STUDIO]\n')||!payload||typeof payload!=='object')throw Error('Missing NeoPi instructions')
+  for(const key of ['instructions','systemPrompt','system']){
+    const value=payload[key]
+    if(typeof value==='string')return value.includes(block)?payload:{...payload,[key]:value+'\n'+block}
+  }
+  for(const key of ['input','messages']){
+    if(!Array.isArray(payload[key]))continue
+    const entries=payload[key]
+    const first=entries[0]
+    const dev=['system','developer'].includes(first?.role)
+    if(dev&&JSON.stringify(first.content).includes(JSON.stringify(block).slice(1,-1)))return payload
+    if(key==='input'&&!dev)return {...payload,instructions:block}
+    return {...payload,[key]:[{role:dev?first.role:'system',content:block},...entries]}
+  }
+  throw Error('Missing NeoPi instructions')
+}
