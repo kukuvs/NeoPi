@@ -10,10 +10,7 @@ const task = { type: 'object', additionalProperties: false, required: ['role', '
 } }
 const response = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], details: data, ...(isError ? { isError: true } : {}) })
 
-/** Coordinator-facing convenience tools. invoke must execute the native Task Graph handler in this same session. */
-export function registerTeamTools(pi, invoke) {
-  const run = async (call, request, signal, ctx) => invoke(call, { request }, signal, ctx)
-  const consentPreflight = (roles, ctx) => {
+export const consentPreflight = (roles, ctx) => {
     const profile = process.env.NEOPI_PROFILE_DIR
     let pins = {}, assignments = {}
     try { pins = JSON.parse(process.env.NEOPI_STUDIO_PINS || '{}') } catch {}
@@ -35,14 +32,32 @@ export function registerTeamTools(pi, invoke) {
     }
     return problems
   }
+
+/** Coordinator-facing convenience tools. invoke must execute the native Task Graph handler in this same session. */
+export function registerTeamTools(pi, invoke, approveRole) {
+  const run = async (call, request, signal, ctx) => invoke(call, { request }, signal, ctx)
+  const prompted = new Set()
   pi.registerTool({ name: 'team_execute', label: 'Execute team plan', description: 'Run a text-only team plan through Swarm. Provide the objective, overall goal, and tasks as role plus prompt; the coordinator creates bounded packets, acceptance criteria and assignments, then starts scheduling.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'goal', 'tasks'], properties: {
     objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, goal: str(480), scope: str(480), tasks: { type: 'array', minItems: 1, maxItems: 8, items: task }, width: { type: 'integer', minimum: 1, maximum: 8 }
   } }, async execute(call, args, signal, _update, ctx) {
     try {
-      const blocked = consentPreflight(args.tasks.map(t => t.role), ctx)
+      const roles = args.tasks.map(t => t.role)
+      let blocked = consentPreflight(roles, ctx)
+      if (blocked.length && approveRole && ctx?.hasUI && process.env.NEOPI_INTERACTIVE === '1' &&
+          !process.env.PI_SUBAGENT_AGENT && blocked.every(x => x.reason === 'no_consent' && /^[a-z][a-z0-9-]{0,47}$/.test(x.role) && !['coordinator','memory-editor'].includes(x.role))) {
+        const pins = JSON.parse(process.env.NEOPI_STUDIO_PINS || '{}')
+        for (const {role,provider,model} of blocked) {
+          const key = JSON.stringify([role,provider,model])
+          if (signal?.aborted || prompted.has(key) || pins[role]?.model !== provider+'/'+model) break
+          prompted.add(key)
+          if (!await approveRole(ctx, role, signal)) break
+        }
+        blocked = consentPreflight(roles, ctx)
+      }
+      if (signal?.aborted) return response({error:'Cancelled before team launch.'},true)
       if (blocked.length) {
         const rows = blocked.map(x => x.provider ? `${x.role} (${x.provider}/${x.model}: ${x.reason})` : `${x.role} (${x.reason})`).join(', ')
-        return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. Review each exact role and model with /permissions, then retry team_execute. No team graph changes were made.`, blocked }, true)
+        return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. Stop here and report the exact issue. Do not create a blocker graph, evidence or a resume command. No team graph changes were made. For no_consent use /permissions <role> and retry only after owner approval. For unavailable models check /login and /model.`, blocked }, true)
       }
       const status = await run(call, { action: 'status' }, signal, ctx); const revision = status.details?.revision ?? 0
       const packets = args.tasks.map((t, i) => ({ ...t, id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))

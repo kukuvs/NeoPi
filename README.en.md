@@ -36,7 +36,7 @@ Two local workers calculate annual costs in parallel. The last job verifies the 
 
 ## Quick start
 
-Download [NeoPi 2.5.1 for Windows](https://github.com/kukuvs/NeoPi/releases/download/v2.5.1/NeoPi-2.5.1.zip). Choose the packaged ZIP under Assets.
+Download [NeoPi 2.5.2 for Windows](https://github.com/kukuvs/NeoPi/releases/download/v2.5.2/NeoPi-2.5.2.zip). Choose the packaged ZIP under Assets.
 
 1. Install [Node.js 24+](https://nodejs.org/) with npm. Unpack the package and open the folder containing `Setup.cmd`.
 2. Run `Setup.cmd`. Complete setup and choose `Y` if you want to run NeoPi with the `pi` command.

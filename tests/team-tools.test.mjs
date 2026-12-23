@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import { join } from 'node:path'
 import { registerTeamTools } from '../engine/team-tools.mjs'
+import { approveRole } from '../engine/extensions/neopi-welcome.ts'
+import { readiness } from '../engine/runtime/readiness.mjs'
 import { resolveOutboundInstructions, instructionHash } from '../engine/outbound.mjs'
 
 function authorizeReader(t) {
@@ -72,6 +74,52 @@ test('team_execute rejects missing legacy-role consent before any task graph cal
   assert.match(result.details.error, /\/permissions/)
   assert.deepEqual(calls, [])
 })
+
+for (const mode of ['confirm','decline','rpc','changed','cancel','missing-model']) {
+  test('interactive worker consent before graph creation: '+mode, async t => {
+    const ctx = authorizeReader(t)
+    const profile = process.env.NEOPI_PROFILE_DIR
+    const file = join(profile,'outbound-policy.json')
+    fs.writeFileSync(file, JSON.stringify({schema:1,roles:{}}))
+    const pins = {reader:{model:'openai/test-model'}}
+    for (const [key,value] of Object.entries({NEOPI_INTERACTIVE:mode==='rpc'?'0':'1',NEOPI_STUDIO_PINS:JSON.stringify(pins)})) {
+      const old = process.env[key]
+      process.env[key] = value
+      t.after(()=>old===undefined ? delete process.env[key] : process.env[key]=old)
+    }
+    let prompts=0, tool
+    const calls=[], controller=new AbortController()
+    ctx.hasUI=true
+    if(mode==='missing-model')ctx.modelRegistry.getAvailable=()=>[]
+    ctx.ui={notify(){},async confirm(_title,body){
+      prompts++
+      assert.match(body,/reader/)
+      assert.match(body,/test-model/)
+      if(mode==='changed')fs.writeFileSync(join(profile,'instructions','reader.md'),'New scope')
+      if(mode==='cancel')controller.abort()
+      return mode!=='decline'
+    }}
+    registerTeamTools({registerTool(x){if(x.name==='team_execute')tool=x}},async (_call,{request})=>{
+      calls.push(request.action)
+      return {details:{revision:1,packet:{revision:2},swarm:{ready:1}}}
+    },approveRole)
+    const run=()=>tool.execute('test',{objective:'verify',goal:'Check',tasks:[{role:'reader',prompt:'Read'}]},controller.signal,undefined,ctx)
+    const result=await run()
+    const workers=readiness(profile,{pins}).workers
+    if(mode==='confirm'){
+      assert.equal(result.details.scheduled,true)
+      assert.ok(calls.includes('schedule'))
+      assert.equal(workers.state,'consent_bound')
+      assert.equal(readiness(profile,{pins:{...pins,writer:pins.reader}}).workers.state,'partial')
+    }else{
+      assert.equal(result.isError,true)
+      assert.equal(workers.authorized,0)
+      if(mode==='decline')await run()
+      assert.deepEqual(calls,[])
+    }
+    assert.equal(prompts,['rpc','missing-model'].includes(mode)?0:1)
+  })
+}
 
 test('team status, review and finish delegate to task graph with the same operation semantics', async () => {
   const tools = new Map(), calls = []

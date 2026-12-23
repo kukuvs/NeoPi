@@ -39,7 +39,8 @@ export function readiness(profile, { model, pins, role = 'coordinator', workerSt
       }catch{reason='instructions_unavailable'}
       return {role:name,provider,model,consent:reason}
     })
-    workerStatus={state:'local_only',total:workers.length,authorized:workers.filter(x=>x.consent==='bound').length,roles:workers}
+    const authorized=workers.filter(x=>x.consent==='bound').length
+    workerStatus={state:!authorized?'local_only':authorized===workers.length?'consent_bound':'partial',total:workers.length,authorized,roles:workers}
   }
   const [provider, ...rest] = String(chosen).split('/');
   const modelId = rest.join('/');
@@ -81,6 +82,6 @@ export function readiness(profile, { model, pins, role = 'coordinator', workerSt
     consent,
     workers: workerStatus,
     extensions,
-    guidance: [auth.guidance, consent.allowed ? 'Outbound consent matches the current role, provider and model.' : 'Use /permissions in Pi to review and grant exact local consent.'],
+    guidance: [...(workerStatus.total && !workerStatus.authorized ? ['No worker has outbound consent. Use /permissions <role> or confirm a role when starting a team.'] : []), auth.guidance, consent.allowed ? 'Outbound consent matches the current role, provider and model.' : 'Use /permissions in Pi to review and grant exact local consent.'],
   };
 }

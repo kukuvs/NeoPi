@@ -112,7 +112,8 @@ export function styleChat(chat: any, state: any): void {
             const reason=this.result.content?.find((x:any)=>x.type==="text")?.text||""
             let parsed
             try{parsed=JSON.parse(reason)}catch{}
-            const hint=parsed?.blocked?.length?"Проверьте доступ ролей через /permissions":parsed?.error
+            const first=parsed?.blocked?.[0]
+            const hint=first ? (first.reason==="no_consent" ? "Нужно согласие · /permissions "+first.role+" · "+first.model : first.role+" · "+first.reason+(first.reason==="model_unavailable"?" · /login, /model":"")) : parsed?.error
             const limit=reason.match(/request\.(\w+): expected at most (\d+) characters/)
             const msg=limit?"Поле "+limit[1]+" превышает лимит в "+limit[2]+" символов":clean(typeof hint==="string"?hint:reason.split("\n")[0])||"Операция отклонена"
             const fixed=context.state.calls.find((c:any)=>c.id===this.toolCallId)?.resolved

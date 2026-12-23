@@ -1,4 +1,4 @@
-# NeoPi 2.5.1: Manual Check and Recovery
+# NeoPi 2.5.2: Manual Check and Recovery
 
 [English](GUIDE.en.md) | [Русский](GUIDE.md)
 

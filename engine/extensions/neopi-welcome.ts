@@ -32,7 +32,7 @@ function allowed(ctx: any, role: string) {
   try { return isOutboundAllowed({}, { profile: profile(), role, instructions: instructions(role), provider: selected.provider, model: selected.model }); }
   catch { return { ok: false, reason: "instructions_unavailable" }; }
 }
-function writeConsent(role: string, provider: string, model: string) {
+function writeConsent(role: string, provider: string, model: string, binding: string) {
   const root = profile();
   if (!root) throw new Error("NeoPi profile is unavailable");
   const file = join(root, "outbound-policy.json");
@@ -43,7 +43,7 @@ function writeConsent(role: string, provider: string, model: string) {
     doc = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (e: any) { if (e.code !== "ENOENT") throw Error("The local consent policy is unreadable."); }
   if (doc.schema !== 1 || !doc.roles || typeof doc.roles !== "object" || Array.isArray(doc.roles)) throw Error("The local consent policy has an unsupported format.");
-  doc.roles[role] = { ...(doc.roles[role] ?? {}), allow: true, instructionHash: instructionHash(instructions(role)), provider, model };
+  doc.roles[role] = { ...(doc.roles[role] ?? {}), allow: true, instructionHash: binding, provider, model };
   const stage = join(root, `.outbound-policy-${randomUUID()}.tmp`);
   try { fs.writeFileSync(stage, JSON.stringify(doc, null, 2) + "\n", { flag: "wx", mode: 0o600 }); fs.renameSync(stage, file); }
   catch (e) { try { fs.rmSync(stage, { force: true }); } catch {} throw e; }
@@ -60,6 +60,23 @@ function roles(): string[] {
   } catch { return ["coordinator"]; }
 }
 
+export async function approveRole(ctx: any, selectedRole: string, signal?: AbortSignal) {
+    const selected = identity(ctx, selectedRole);
+    if (!selected) { ctx.ui?.notify?.("Выберите доступную модель через /login и /model.", "error"); return false; }
+    if (!ctx.hasUI || !ctx.ui?.confirm) return false;
+    const before = instructionHash(instructions(selectedRole))
+    let reason='Первое разрешение для этой роли.'
+    try {
+      const row=JSON.parse(fs.readFileSync(join(profile()!,'outbound-policy.json'),'utf8')).roles?.[selectedRole]
+      if(row) reason=!row.allow?'Доступ был отозван.':row.provider!==selected.provider?'Изменён провайдер.':row.model!==selected.model?'Изменена модель.':row.instructionHash!==before?'Изменились инструкции, режим или политики.':'Доступ уже разрешён.'
+    } catch { /* Missing policy is normal on first use. */ }
+    const ok = await ctx.ui.confirm("Разрешить отправку", `Роль: ${selectedRole}\nПровайдер: ${selected.provider}\nМодель: ${selected.model}\n\n${reason}\nСостав запроса может включать историю, инструкции, память, вложения и результаты инструментов. Согласие сохранится для этой роли, модели и текущих инструкций. Права на файлы и команды не изменятся. Разрешить отправку?`);
+    const current = identity(ctx, selectedRole)
+    if (ok !== true || signal?.aborted || selected.provider !== current?.provider || selected.model !== current?.model || before !== instructionHash(instructions(selectedRole))) return false;
+    try { writeConsent(selectedRole, selected.provider, selected.model, before); ctx.ui.notify("Локальное согласие сохранено для выбранной роли, провайдера и модели.", "info"); return true; }
+    catch { ctx.ui.notify("Не удалось сохранить локальное согласие.", "error"); return false; }
+  };
+
 export default function welcome(pi: any) {
   const role = process.env.PI_SUBAGENT_AGENT || "coordinator";
   if (role !== 'coordinator') return;
@@ -72,22 +89,6 @@ export default function welcome(pi: any) {
       ctx.ui.notify('Для '+model.provider+'/'+model.model+' нужно локальное согласие. Откройте /permissions или подтвердите первый запрос.', 'info')
     }
   })
-  const approve = async (ctx: any, selectedRole: string) => {
-    const selected = identity(ctx, selectedRole);
-    if (!selected) { ctx.ui?.notify?.("Выберите доступную модель через /login и /model.", "error"); return false; }
-    if (!ctx.hasUI || !ctx.ui?.confirm) return false;
-    const before = instructionHash(instructions(selectedRole))
-    let reason='Первое разрешение для этой роли.'
-    try {
-      const row=JSON.parse(fs.readFileSync(join(profile()!,'outbound-policy.json'),'utf8')).roles?.[selectedRole]
-      if(row) reason=!row.allow?'Доступ был отозван.':row.provider!==selected.provider?'Изменён провайдер.':row.model!==selected.model?'Изменена модель.':row.instructionHash!==before?'Изменились инструкции, режим или политики.':'Доступ уже разрешён.'
-    } catch { /* Missing policy is normal on first use. */ }
-    const ok = await ctx.ui.confirm("Разрешить отправку", `Роль: ${selectedRole}\nПровайдер: ${selected.provider}\nМодель: ${selected.model}\n\n${reason}\nСостав запроса может включать историю, инструкции, память, вложения и результаты инструментов. Разрешить отправку этой роли на выбранную модель?`);
-    if (!ok || before !== instructionHash(instructions(selectedRole))) return false;
-    try { writeConsent(selectedRole, selected.provider, selected.model); ctx.ui.notify("Локальное согласие сохранено для выбранной роли, провайдера и модели.", "info"); return true; }
-    catch { ctx.ui.notify("Не удалось сохранить локальное согласие.", "error"); return false; }
-  };
-
   pi.on("input", async (event: any, ctx: any) => {
     const text = String(event?.text ?? "").trim();
     if (event.source === "interactive" && /^\/(?:exit|close)(?:\s|$)/i.test(text)) { ctx.shutdown(); return { action: "handled" }; }
@@ -95,12 +96,18 @@ export default function welcome(pi: any) {
     if (event?.source !== "interactive") return { action: "continue" };
     if (text.startsWith('/')) return {action:'continue'};
     if (allowed(ctx, role).ok) return { action: "continue" };
-    const ok = await approve(ctx, role);
+    const ok = await approveRole(ctx, role);
     return ok ? { action: "continue" } : { action: "handled" };
   });
 
   pi.registerCommand("permissions", { description: "Просмотр и локальное согласование ролей NeoPi", handler: async (_arg: string, ctx: any) => {
     const candidates = roles();
+    const requested = _arg?.trim()
+    if (requested) {
+      if (!candidates.includes(requested)) { ctx.ui.notify("Роль не найдена. Откройте /permissions для выбора.", "error"); return }
+      await approveRole(ctx, requested)
+      return
+    }
     const options = candidates.map((r) => {
       const selected = identity(ctx, r);
       const status = allowed(ctx, r).ok ? "согласовано" : "требуется решение";
@@ -109,7 +116,7 @@ export default function welcome(pi: any) {
     const chosen = await ctx.ui.select("Локальные разрешения ролей", options);
     if (!chosen) return;
     const selectedRole = candidates[options.indexOf(chosen)];
-    if (selectedRole) await approve(ctx, selectedRole);
+    if (selectedRole) await approveRole(ctx, selectedRole);
   } });
 
   for (const command of ["exit", "close"]) pi.registerCommand(command, { description: "Локально завершить NeoPi", handler: (_arg: string, ctx: any) => ctx.shutdown() });

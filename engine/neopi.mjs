@@ -174,6 +174,7 @@ const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','ext
 const args=[cli,'--no-extensions','--no-context-files','--no-skills','--no-mcp','--no-prompt-templates',
   ...extensions.flatMap(f=>['-e',path(f)])]
 if(action==='start'||action==='rpc'){
+  process.env.NEOPI_INTERACTIVE=action==='start' && process.stdin.isTTY && process.stdout.isTTY && !launchArgs.some(a=>a==='-p'||a==='--print')?'1':'0'
   if(action==='rpc')args.push('--mode','rpc')
   if(action==='start'&&arg!==undefined){
     assert(arg==='--','Pass Pi arguments after --')

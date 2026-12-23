@@ -26,6 +26,7 @@ import { needsSwarmRoute } from "./dispatch-gate.ts";
 import { getSpawnWidthLimit, getLiveSlotCount, onSpawnCapacityAvailable } from "../runtime/spawn-width.ts";
 import { assessPlanning, compactPlanning, readPlanningCatalog, type PlanningCatalog } from "./planning-adapter.ts";
 import { isGateHoldCode, taskToolSchema, type Event, type GateHoldCode, type GateReserve, type Request, type Transition, type SwarmQueue } from "./schema.ts";
+import { approveRole } from "../../../extensions/neopi-welcome.ts";
 import { registerTeamTools } from "../../../team-tools.mjs";
 
 interface Services {
@@ -625,7 +626,7 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 		parameters: taskToolSchema,
 		async execute(call, params, signal, _onUpdate, ctx) { return taskGraphExecute(call, params, signal, ctx); },
 	});
-	registerTeamTools(pi, (call, params, signal, ctx) => taskGraphExecute(call, params, signal, ctx));
+	registerTeamTools(pi, (call, params, signal, ctx) => taskGraphExecute(call, params, signal, ctx), approveRole);
 
 	pi.on("agent_before_settle", (event, ctx) => {
 		const intent = denied, observed = finalTurn;

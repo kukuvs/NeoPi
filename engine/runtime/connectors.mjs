@@ -153,7 +153,7 @@ async function localMcp(url,timeoutMs,send,ssh){
     throw Error('Incomplete MCP response')
   }
   try{
-    const init=await post('initialize',1,{protocolVersion:version,capabilities:{},clientInfo:{name:'NeoPi',version:'2.5.1'}})
+    const init=await post('initialize',1,{protocolVersion:version,capabilities:{},clientInfo:{name:'NeoPi',version:'2.5.2'}})
     if(!/^\d{4}-\d{2}-\d{2}$/.test(init?.protocolVersion))throw Error('Invalid protocol')
     headers['mcp-protocol-version']=init.protocolVersion
     await post('notifications/initialized')

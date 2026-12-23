@@ -1,3 +1,4 @@
+import { consentPreflight } from "../../../team-tools.mjs";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentConfigDir } from "../agents/definitions.ts";
@@ -18,7 +19,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 	pi.registerTool({
 		name: AGENT_CATALOG_TOOL_NAME,
 		label: "Search Agent Catalog",
-		description: "Search or recommend one minimal installed route. For recommend provide task, environment (local for offline files) and complexity. Only pass known exact mandatory IDs in requiredTools, otherwise describe the capability in task. Recommendations return one role regardless of limit, and filter against visible/spawnable role contracts. A recommendation is not authorization. No task-file access or execution.",
+		description: "Search or recommend one minimal installed route. For recommend provide task, environment (local for offline files) and complexity. Only pass known exact mandatory IDs in requiredTools, otherwise describe the capability in task. Recommendations return one role regardless of limit, and filter against visible/spawnable role contracts. Check outbound and tool scope independently. For no_consent team_execute can ask the owner before launch. Never infer shell access from a role name. No task-file access or execution.",
 		parameters: Type.Object({
 			action: Type.Union([Type.Literal("search"), Type.Literal("detail"), Type.Literal("recommend")]),
 			query: Type.Optional(Type.String({ maxLength: 240 })),
@@ -36,6 +37,11 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 			unavailableRoles: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z][A-Za-z0-9_-]{0,47}$" }), { maxItems: 64 })),
 		}, { additionalProperties: false }),
 		async execute(_id, params, _signal, _update, ctx) {
+            const access = (name: string) => {
+                if (!process.env.NEOPI_PROFILE_DIR) return "unchecked";
+                const issue = consentPreflight([name],ctx)[0];
+                return issue?.reason ?? "consent_bound";
+            };
 			try {
 				if (params.action === "detail") {
 					if (!params.role || params.query !== undefined || params.offset !== undefined || params.limit !== undefined || params.task !== undefined || params.environment !== undefined || params.requiredTools !== undefined || params.requiredShell !== undefined || params.requiredWriteScope !== undefined || params.complexity !== undefined || params.workspaceMode !== undefined || params.group !== undefined || params.unavailableRoles !== undefined) throw new Error("invalid request");
@@ -44,7 +50,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 					if (!entry) throw new Error("unavailable");
 					const { contract } = loadCapabilityContract(getAgentConfigDir(), entry.name);
 					const body = contract.purpose;
-					const detail = JSON.stringify({ contract, roleInstructions: body }, null, 2);
+					const detail = JSON.stringify({ contract, outbound: access(entry.name), roleInstructions: body }, null, 2);
 					if (detail.length > 96 * 1024) throw new Error("detail too large");
 					return { content: [{ type: "text", text: detail }], details: { status: "read", role: entry.name } };
 				}
@@ -68,7 +74,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 					});
 					if (!result) return { content: [{ type: "text", text: JSON.stringify({ recommendation: null, reason: "No visible/spawnable relevant primary or declared fallback role satisfies every requested tool, environment, shell and write-scope constraint." }) }], details: { status: "no-route" } };
 					const { role, ...recommendation } = result;
-					return { content: [{ type: "text", text: JSON.stringify({ recommendation: { role: role.name, model: recommendation.model, thinking: recommendation.thinking, modelRationale: recommendation.modelRationale, routeKind: recommendation.routeKind, ...(recommendation.fallbackFrom ? { fallbackFrom: recommendation.fallbackFrom } : {}), rationale: recommendation.rationale, tools: role.tools, lens: role.lens, mcp: role.mcp, authority: role.authority, allowedModels: role.allowedModels, defaultModel: role.defaultModel, fallbackRoles: role.fallbackRoles } }, null, 2) }], details: { status: "recommended", role: role.name } };
+					return { content: [{ type: "text", text: JSON.stringify({ recommendation: { role: role.name, outbound: access(role.name), model: recommendation.model, thinking: recommendation.thinking, modelRationale: recommendation.modelRationale, routeKind: recommendation.routeKind, ...(recommendation.fallbackFrom ? { fallbackFrom: recommendation.fallbackFrom } : {}), rationale: recommendation.rationale, tools: role.tools, lens: role.lens, mcp: role.mcp, authority: role.authority, allowedModels: role.allowedModels, defaultModel: role.defaultModel, fallbackRoles: role.fallbackRoles } }, null, 2) }], details: { status: "recommended", role: role.name } };
 				}
 				if (params.task !== undefined || params.environment !== undefined || params.requiredTools !== undefined || params.requiredShell !== undefined || params.requiredWriteScope !== undefined || params.complexity !== undefined || params.workspaceMode !== undefined || params.group !== undefined || params.unavailableRoles !== undefined) throw new Error("invalid request");
 				const entries = searchCapabilityCatalog(getCapabilityCatalog(context), params.query ?? "");
@@ -76,7 +82,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 				const limit = Math.min(params.limit ?? DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
 				if (!Number.isSafeInteger(offset) || offset < 0 || offset > entries.length) throw new Error("invalid request");
 				const page = entries.slice(offset, offset + limit).map(({ name, purpose, competencies, taskTypes, tools, mcp, authority, lens, fallbackRoles, restrictions }) => ({
-					name, purpose: purpose.slice(0, 240), competencies: competencies.slice(0, 6).map((value) => value.slice(0, 120)), taskTypes: taskTypes.slice(0, 6).map((value) => value.slice(0, 120)),
+					name, outbound: access(name), purpose: purpose.slice(0, 240), competencies: competencies.slice(0, 6).map((value) => value.slice(0, 120)), taskTypes: taskTypes.slice(0, 6).map((value) => value.slice(0, 120)),
 					tools: tools.slice(0, 8).map((value) => value.slice(0, 100)), mcpServers: mcp.servers.slice(0, 6), shell: authority.shell,
 					readOnly: lens.readOnly && authority.shell === "none" && mcp.servers.length === 0, lensReadOnly: lens.readOnly, writeScope: lens.writeScope, fallbackRoles: fallbackRoles.slice(0, 4),
 					readiness: restrictions.some(value => value.startsWith("CONDITIONAL:")) ? "conditional" : "task-authorization-required",

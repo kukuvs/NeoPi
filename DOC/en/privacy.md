@@ -2,6 +2,14 @@
 
 # Who receives task data
 
+## When Swarm requests consent
+
+In an interactive terminal, `team_execute` presents each missing role, provider and model before creating a graph. Approval persists per role. Declining stops the launch. To reconsider in the same session, use `/permissions <role>`, for example `/permissions reader`, then repeat the request. A rejected launch has no graph to resume.
+
+Check `outbound` in the catalog. A value of `consent_bound` means the current instructions and model match the grant. For `model_unavailable`, check sign-in and model availability. In `pi doctor`, `local_only` means no workers have consent and `partial` means some do. This local check does not contact the provider.
+
+Approval grants neither shell access nor a larger workspace. Check the role's tool list. Set up consent before using RPC or print mode.
+
 Check three independent decisions before starting.
 
 | Question | Where to check |
