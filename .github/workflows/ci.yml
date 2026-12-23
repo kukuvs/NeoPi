@@ -70,6 +70,12 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: engine/package-lock.json
+      - name: Use canonical temp paths for strict directory checks
+        run: |
+          $tempRoot = node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())"
+          if (!$tempRoot -or $LASTEXITCODE) { throw 'Cannot resolve runner temp directory' }
+          "TEMP=$tempRoot" >> $env:GITHUB_ENV
+          "TMP=$tempRoot" >> $env:GITHUB_ENV
       - name: Warm offline dependencies outside the engine
         run: |
           New-Item -ItemType Directory -Force .qa/deps | Out-Null
