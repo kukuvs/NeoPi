@@ -246,7 +246,8 @@ export async function runExecution(profile,{workspace,role,preset,path:relative,
    }
    code+=normalizeJS(test)
   }
-  await checkScript(code)
+  try{await checkScript(code)}
+  catch{throw Object.assign(Error('JS_CHECK_FAILED'),{code:'JS_CHECK_FAILED'})}
   return {preset,passed:true}
  }
  fail()
@@ -282,8 +283,12 @@ export function registerExecution(pi,{profile,workspace,role}){
    try{
     const result=await runExecution(profile,{workspace,role,preset:args.preset,path:args.path,testPath:args.testPath})
     return {content:[{type:'text',text:JSON.stringify(result)}],details:result}
-   }catch{
-    return {content:[{type:'text',text:'Approved check failed or was denied.'}],details:{passed:false}}
+   }catch(error){
+    if(error?.code==='JS_CHECK_FAILED'){
+     return {content:[{type:'text',text:'JS_CHECK_FAILED. Verify the implementation and test against the specification, correct any discrepancy, then rerun the check.'}],
+      details:{passed:false,reason:'JS_CHECK_FAILED'}}
+    }
+    return {content:[{type:'text',text:'Execution denied or unavailable.'}],details:{passed:false}}
    }
   }})
  return [name]

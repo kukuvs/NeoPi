@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0-rc.5
+
+- Distinguish isolated JavaScript failures from denied checks and identify direct OpenSSH results without exposing targets.
+- End print mode with an explicit error on a rejected, settled finish instead of waiting for an idle worker.
+
 ## 3.3.0-rc.4
 
 - Keep approved isolated checks visible to the Swarm coordinator. Verify saved scripts with the available check before accepting them.

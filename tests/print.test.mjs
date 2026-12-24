@@ -117,3 +117,49 @@ test('successful provider retry returns fresh text only',()=>{
  next(text('recovered'))
  assert.deepEqual(next(end),{text:'recovered'})
 })
+
+const settled={authoritative:true,active:0,outstanding:0,unresolved:[],unresolvedMore:0,pendingChecks:false,
+ swarm:{active:0,ready:0,waiting:0,scheduled:0,held:0}}
+const refused=(settlement,toolName='team_finish')=>({...tool(toolName,{error:'Non-success requires unresolved work and a typed blocker.',
+ recovery:{code:'OBSERVATION_REQUIRED',open:[],remaining:2,revision:29},settlement}),isError:true})
+
+test('refused non-success finish reports unaccepted final text at idle and permits session continuation',()=>{
+ for(const name of ['team_finish','task_graph']){
+  const next=printState()
+  next(tool('team_execute',{scheduled:true}))
+  next(text('stale acknowledgement'))
+  next(refused(settled,name))
+  next({type:'agent_start'})
+  next(text('Final explanation'))
+  next(tool('team_status',{complete:false,...settled}))
+  const result=next(end)
+  assert.match(result.error,/unaccepted objective/)
+  assert.match(result.error,/Unaccepted assistant text:\nFinal explanation/)
+  assert.match(result.error,/Resume this session/)
+  assert.doesNotMatch(result.error,/stale acknowledgement/)
+  assert.equal(result.text,undefined)
+ }
+})
+
+test('refused finish never declares idle with native work or unknown settlement',()=>{
+ for(const state of [undefined,{...settled,authoritative:false},{...settled,active:1},{...settled,outstanding:1},
+  {...settled,unresolved:[1]},{...settled,pendingChecks:true},{...settled,swarm:{...settled.swarm,scheduled:1}},
+  {...settled,swarm:{...settled.swarm,ready:1}}]){
+  const next=printState()
+  next(tool('team_execute',{scheduled:true}))
+  next(refused(state))
+  next({type:'agent_start'})
+  next(text('not accepted'))
+  assert.equal(next(end),undefined)
+ }
+})
+
+test('new work or a recorded finish supersedes a refused finish',()=>{
+ const next=printState()
+ next(refused(settled))
+ next({type:'tool_execution_start',toolName:'team_review'})
+ next(tool('team_review',{accepted:true}))
+ assert.equal(next(end),undefined)
+ next(tool('team_finish',{accepted:'SUCCESS',summary:'verified'}))
+ assert.deepEqual(next(end),{text:'verified'})
+})

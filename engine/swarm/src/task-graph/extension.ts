@@ -467,6 +467,7 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 
 	const taskGraphExecute = async (call: string, params: unknown, signal: AbortSignal | undefined, ctx: ExtensionContext) => {
 			let hint: ((message: string) => unknown) | undefined;
+		let finishObjective: string | undefined;
 			try {
 				need(current(ctx) && !signal?.aborted && !ctx.signal?.aborted, "Task Graph requires a live coordinator session.");
 				const description = describeAction(params);
@@ -484,6 +485,7 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 						"Invalid task request. Check action and allowed fields; use describe for the action schema.");
 				}
 				const r = (params as { request: Request }).request;
+				if (r.action === "finish") finishObjective = r.objective;
 				const ownReconciliation = r.action === "enqueue" ? await reconcileReceipts(ctx) : undefined;
 				const s = read(ctx);
 				if (pendingUserPauseFor(ctx, s) && mutation(r)) need(false, "User pause is pending; Task Graph mutations and finish are blocked until the current turn settles.");
@@ -667,7 +669,23 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 					return result({ ...saved, planning });
 				}
 				return result(saved);
-			} catch (e) { let recovery; try { recovery = hint?.(error(e)); } catch { /* diagnostics cannot authorize a transition */ } return result({ error: error(e), ...(recovery ? {recovery} : {}) }, { isError: true, ...(recovery && (recovery as {stop?:boolean}).stop ? {terminate:true} : {}) }); }
+			} catch (e) {
+				let recovery, settlement;
+				try { recovery = hint?.(error(e)); } catch { /* diagnostics cannot authorize a transition */ }
+				// Only live, owned graph state can establish native settlement.
+				try {
+					if (finishObjective && current(ctx) && !fault && !signal?.aborted && !ctx.signal?.aborted) {
+						const fresh = read(ctx), graph = fresh.graph;
+						if (!fresh.corrupt && graph?.objective === finishObjective && !lineage(ctx, fresh)) {
+							const gate = gateSummary(graph), swarm = swarmStatus(graph, capacity(), ctx.cwd);
+							settlement = { authoritative: true, active: services.active(), outstanding: services.outstanding(),
+								unresolved: gate.unresolved, unresolvedMore: gate.unresolvedMore, pendingChecks: gate.pendingChecks, swarm };
+						}
+					}
+				} catch { /* unavailable state cannot establish settlement */ }
+				return result({ error: error(e), ...(recovery ? { recovery } : {}), ...(settlement ? { settlement } : {}) },
+					{ isError: true, ...(recovery && (recovery as {stop?:boolean}).stop ? {terminate:true} : {}) });
+			}
 	};
 	pi.registerTool({
 		name: TASK_GRAPH_TOOL_NAME, label: "Task Graph", exposure: "model-only",

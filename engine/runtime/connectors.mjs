@@ -88,7 +88,8 @@ function createInvoker(operation, adapters, limits) {
         const env = connectorEnvironment()
         if (process.env.ProgramData) env.ProgramData = process.env.ProgramData
         const result = adapters.ssh?.run ? await adapters.ssh.run(args, { executable, env, timeoutMs: limits.timeoutMs }) : await execFileAsync(executable, args, { env, shell: false, windowsHide: true, timeout: limits.timeoutMs, maxBuffer: MAX_OUTPUT })
-        return { stdout: String(result.stdout ?? '').slice(0, MAX_OUTPUT), stderr: String(result.stderr ?? '').slice(0, MAX_OUTPUT) }
+        return { stdout: String(result.stdout ?? '').slice(0, MAX_OUTPUT), stderr: String(result.stderr ?? '').slice(0, MAX_OUTPUT),
+          ...(!adapters.ssh?.run ? { transport: 'OpenSSH' } : {}) }
       } catch { throw new Error('SSH operation failed') }
     }
     case 'mcp': return async input => {

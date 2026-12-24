@@ -8,10 +8,10 @@ function settledAssessment(data){
     data.unresolvedMore!==0||data.pendingChecks!==false)return false
   if(['outstanding','pending','unsettled'].some(key=>typeof data[key]==='number'&&data[key]>0))return false
   const swarm=data.swarm
-  return !swarm||!['active','unsettled','ready','waiting'].some(key=>typeof swarm[key]==='number'&&swarm[key]>0)
+  return !swarm||!['active','unsettled','ready','waiting','scheduled'].some(key=>typeof swarm[key]==='number'&&swarm[key]>0)
 }
 export function printState(){
-  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false
+  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false,finishFailure
   let retrying=false
   return event=>{
     // Pi owns retry delay, cancellation and session projection. Never submit the
@@ -25,6 +25,7 @@ export function printState(){
     if(event.type==='tool_execution_start'){
       const read=event.toolName==='task_graph'&&['status','get','list','history','describe','receipts','assess'].includes(event.args?.request?.action)
       if(!read&&!['team_finish','team_status','agent_catalog'].includes(event.toolName))held=false
+      if(!read&&!['team_status','agent_catalog'].includes(event.toolName))finishFailure=undefined
     }
     if(event.type==='message_end'&&event.message?.role==='assistant'){
       if(event.message.stopReason==='aborted')failed='cancelled'
@@ -39,17 +40,28 @@ export function printState(){
     if(event.type==='tool_execution_end'){
       const data=event.result?.details
       idleAssessment=undefined
+      const finishTool=event.toolName==='team_finish'||event.toolName==='task_graph'&&
+        (data?.settlement?.authoritative===true||event.args?.request?.action==='finish')
+      if(event.isError&&finishTool){
+        scheduled=true
+        text=''
+        const state=data?.settlement
+        finishFailure=state?.authoritative===true&&state.outstanding===0&&!!state.swarm&&settledAssessment(state)
+          ?String(data.error||'Finish was refused') : undefined
+      }
       if(!event.isError){
         if(event.toolName==='team_execute'&&data?.scheduled===true)scheduled=true
         if(event.toolName==='task_graph'&&data?.swarm?.active>0)scheduled=true
         if(['team_finish','task_graph'].includes(event.toolName)&&typeof data?.summary==='string'&&['SUCCESS','BLOCKED','PARTIAL','FAILED'].includes(data.accepted)){
           terminal=true
+          finishFailure=undefined
           summary=data.accepted==='SUCCESS'?data.summary:data.accepted+' — '+data.summary
           if(data.accepted!=='SUCCESS')failed=data.accepted
         }
       }
       const denied=['team_finish','task_graph'].includes(event.toolName)&&data?.denied==='open_work'
       const status=!event.isError&&['team_status','task_graph'].includes(event.toolName)&&typeof data?.complete==='boolean'
+      if(status&&!settledAssessment(data))finishFailure=undefined
       if(status)held=settledAssessment(data)&&data.swarm?.held>0&&data.swarm.scheduled===0
       if(denied||status&&data.active>0)scheduled=true
       if((denied||scheduled&&status)&&settledAssessment(data)){
@@ -66,6 +78,10 @@ export function printState(){
     }
     if(failed&&!terminal)return {error:'NeoPi model request failed. Resume this session to check saved results before repeating work.'}
     if(terminal)return {text:summary||text}
+    // Keep this across agent_start and read-only inspections. The coordinator
+    // may emit final text after a refused finish without recording an outcome.
+    if(finishFailure)return {error:'NeoPi stopped with an unaccepted objective: '+finishFailure+
+      (text?'\nUnaccepted assistant text:\n'+text:'')+'\nResume this session to continue.'}
     // agent_end follows the settle/continuation decision. Do not treat a
     // refused finish or a settled worker as an accepted final result.
     if(scheduled&&held)return {error:'NeoPi stopped with held tasks and no runnable workers. Inspect the launch failure before retrying.'}

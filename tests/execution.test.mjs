@@ -102,6 +102,18 @@ test('QuickJS runs separate source and test with no host APIs',async t=>{
  catch(e){if(e.code==='ERR_MODULE_NOT_FOUND'){t.skip('QuickJS dependency unavailable');return}throw e}
  fs.writeFileSync(path.join(workspace,'sum.test.mjs'),"function test(){return false}\n")
  await assert.rejects(run())
+ let tool
+ registerExecution({registerTool:x=>tool=x},{profile,workspace,role:'reader'})
+ const failed=await tool.execute('call',{preset:'js-test',path:'sum.mjs',testPath:'sum.test.mjs'})
+ assert.equal(failed.details.reason,'JS_CHECK_FAILED')
+ assert.match(failed.content[0].text,/verify.*specification.*rerun/i)
+ assert(!JSON.stringify(failed).includes('return false'))
+ const denied=await tool.execute('call',{preset:'js-test',path:'../private.mjs'})
+ assert.equal(denied.details.reason,undefined)
+ assert(!JSON.stringify(denied).includes('private'))
+ fs.writeFileSync(path.join(workspace,'sum.test.mjs'),"function test(){return sum(2,3)===5}\n")
+ const corrected=await tool.execute('call',{preset:'js-test',path:'sum.mjs',testPath:'sum.test.mjs'})
+ assert.equal(corrected.details.passed,true)
  fs.writeFileSync(path.join(workspace,'sum.test.mjs'),"async function test(){return true}\n")
  await assert.rejects(run())
  fs.writeFileSync(path.join(workspace,'sum.test.mjs'),"function test(){while(true){} }\n")
