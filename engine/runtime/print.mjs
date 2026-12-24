@@ -11,7 +11,7 @@ function settledAssessment(data){
   return !swarm||!['active','unsettled','ready','waiting','scheduled'].some(key=>typeof swarm[key]==='number'&&swarm[key]>0)
 }
 export function printState(){
-  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false,finishFailure
+  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false,finishFailure,queuedOnly=false
   let retrying=false
   return event=>{
     // Pi owns retry delay, cancellation and session projection. Never submit the
@@ -51,7 +51,12 @@ export function printState(){
       }
       if(!event.isError){
         if(event.toolName==='team_execute'&&data?.scheduled===true)scheduled=true
-        if(event.toolName==='task_graph'&&data?.swarm?.active>0)scheduled=true
+        if(event.toolName==='task_graph'&&data?.swarm){
+          if(data.swarm.active>0||data.swarm.scheduled>0){scheduled=true;queuedOnly=false}
+          // A ready packet can exist before scheduling. Report an unfinished
+          // queue at idle without waiting for workers that were never launched.
+          else if(data.swarm.ready>0&&typeof data.complete!=='boolean')queuedOnly=true
+        }
         if(['team_finish','task_graph'].includes(event.toolName)&&typeof data?.summary==='string'&&['SUCCESS','BLOCKED','PARTIAL','FAILED'].includes(data.accepted)){
           terminal=true
           finishFailure=undefined
@@ -89,6 +94,7 @@ export function printState(){
       ?'NeoPi stopped with an unfinished objective after finish was refused'
       :'NeoPi stopped after worker settlement without a recorded final outcome'}
     if(scheduled)return
+    if(queuedOnly)return {error:'NeoPi stopped with ready tasks that were not scheduled. Resume this session to continue.'}
     return summary||text?{text:summary||text}:{error:'No final text received'}
   }
 }

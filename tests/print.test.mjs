@@ -163,3 +163,27 @@ test('new work or a recorded finish supersedes a refused finish',()=>{
  next(tool('team_finish',{accepted:'SUCCESS',summary:'verified'}))
  assert.deepEqual(next(end),{text:'verified'})
 })
+
+test('graph scheduling waits even before workers become active',()=>{
+ for(const swarm of [{ready:2,active:0,scheduled:2},{ready:0,active:1,scheduled:0}]){
+  const next=printState()
+  next({type:'tool_execution_start',toolName:'task_graph',args:{request:{action:'schedule',enabled:true}}})
+  next(tool('task_graph',{objective:'demo',revision:4,swarm}))
+  next(text('Working on it'))
+  assert.equal(next(end),undefined)
+  next(tool('team_finish',{accepted:'SUCCESS',summary:'Verified result'}))
+  assert.deepEqual(next(end),{text:'Verified result'})
+ }
+})
+
+test('enqueue with ready work alone is not a launch or a successful result',()=>{
+ const next=printState()
+ next({type:'tool_execution_start',toolName:'task_graph',args:{request:{action:'enqueue'}}})
+ next(tool('task_graph',{objective:'demo',revision:3,swarm:{ready:2,active:0,scheduled:0}}))
+ next(text('Prepared'))
+ assert.match(next(end).error,/ready tasks that were not scheduled/)
+ const plain=printState()
+ plain(tool('task_graph',{complete:false,swarm:{ready:2,active:0,scheduled:0}}))
+ plain(text('Read-only status'))
+ assert.deepEqual(plain(end),{text:'Read-only status'})
+})

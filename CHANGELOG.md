@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0-rc.6
+
+- Wait for scheduled graph workers in print mode even before their first active slot appears. Do not report the scheduling acknowledgement as the task result.
+
 ## 3.3.0-rc.5
 
 - Distinguish isolated JavaScript failures from denied checks and identify direct OpenSSH results without exposing targets.
