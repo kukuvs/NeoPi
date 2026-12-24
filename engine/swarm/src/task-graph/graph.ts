@@ -102,12 +102,30 @@ export function missingProof(t: Task): string[] {
 const evidenceTargets = (t: Task) => [...t.criteria.map(x => evidenceFor(t, "criterion", x.id)), ...t.outputs.map(x => evidenceFor(t, "result", x.id))];
 export const hasPendingChecks = (g: Graph) => g.tasks.some(t => evidenceTargets(t).some(x => x?.status === "pending"));
 export const waitingAssignments = (g: Graph, t: Task) => t.attempts.filter(a => attemptWaiting(g, a));
+/** A native failure is evidence of execution failure, never proof of delivery. */
+export function failedExecution(g: Graph, t: Task): number | undefined {
+	if (t.swarm && !t.swarm.hold && t.swarm.taskRevision === t.revision && !t.attempts.some(a => a.id === t.swarm!.attempt)) return;
+	const a = t.attempts.findLast(a => !a.withdrawn);
+	if (!a?.binding) return;
+	const d = g.dispatches[a.binding.dispatch - 1];
+	const outcome = d?.settlement?.[a.binding.index]?.outcome;
+	return d?.result?.[a.binding.index]?.notStarted || outcome && outcome !== "completed" ? a.binding.dispatch : undefined;
+}
+/** A bound execution must have completed before its packet can be accepted. */
+export function requireCompletedExecution(g: Graph, t: Task) {
+	const a = t.attempts.findLast(a => !a.withdrawn);
+	if (!a) return;
+	need(a.binding, "Assigned execution has not completed.");
+	const d = g.dispatches[a.binding.dispatch - 1];
+	need(d?.settlement?.[a.binding.index]?.outcome === "completed", "Assigned execution has no successful native settlement. Inspect its receipt before review or acceptance.");
+}
 export function taskState(g: Graph, t: Task, required = mandatory(g)): TaskState {
 	if (t.acceptance) return "COMPLETED";
 	if (g.cancelled) return "CANCELLED";
 	if (t.state) return t.state;
 	if (waitingAssignments(g, t).length) return "RUNNING";
 	if (prerequisites(t, g, required).length) return "PENDING";
+	if (failedExecution(g, t)) return "FAILED";
 	if (t.artifact || t.attempts.some(a => a.binding)) return "VERIFYING";
 	return "READY";
 }
@@ -116,7 +134,7 @@ export function gateSummary(g: Graph) {
 	const unresolved = g.dispatches.flatMap((d, i) => dispatchSettled(d) ? [] : [i + 1]);
 	const open = g.tasks.filter(t => req.has(t.id) && !t.acceptance).map(t => ({ id: t.id, state: taskState(g, t, req),
 		waitingFor: prerequisites(t, g, req).slice(0, 4), missing: missingProof(t).slice(0, 4),
-		...(t.blocker ? { blocker: t.blocker.kind } : {}),
+		...(t.blocker ? { blocker: t.blocker.kind } : failedExecution(g, t) ? { blocker: "execution" } : {}),
 	}));
 	const ready = g.tasks.filter(t => req.has(t.id) && taskState(g, t, req) === "READY").map(t => t.id);
 	return { open: open.slice(0, 8), openMore: Math.max(0, open.length - 8), ready: ready.slice(0, 8),
@@ -128,7 +146,7 @@ export function gateFrontier(g: Graph) {
 	const tasks = g.tasks.filter(t => required.has(t.id) && !t.acceptance);
 	const runnable: GateHold["runnable"] = [];
 	for (const t of tasks) {
-		if (t.state || prerequisites(t, g, required).length) continue;
+		if (t.state || failedExecution(g, t) || prerequisites(t, g, required).length) continue;
 		if (t.attempts.some(a => !a.withdrawn && !a.binding && a.taskRevision === t.revision)) runnable.push({ id: t.id, kind: "PLANNED" });
 		else if (t.artifact || t.attempts.some(a => a.binding)) runnable.push({ id: t.id, kind: "VERIFYING" });
 		else if (!waitingAssignments(g, t).length) runnable.push({ id: t.id, kind: "READY" });
@@ -172,9 +190,9 @@ export function gateMilestones(g: Graph, scope: ReadonlySet<string>) {
 }
 export function validateBlocker(g: Graph, blocker: Blocker, userRef: (ref: string) => boolean) {
 	const d = g.dispatches.find((_, i) => blocker.ref === `dispatch:${i + 1}`);
-	const observed = blocker.kind === "user_input" || blocker.kind === "authority" ? userRef(blocker.ref) : blocker.kind === "execution" ? !!d && !dispatchSettled(d) :
+	const observed = blocker.kind === "user_input" || blocker.kind === "authority" ? userRef(blocker.ref) : blocker.kind === "execution" ? !!d && (!dispatchSettled(d) || g.tasks.some(t => !t.acceptance && failedExecution(g, t) === Number(blocker.ref.slice(9)))) :
 		g.tasks.some(t => evidenceTargets(t).some(e => e && e.status !== "pass" && blocker.ref === `${t.id}:${e.evidence}`));
-	need(observed, "Blocker must cite an observed branch user entry, unresolved dispatch:N, or current failed/pending task:evidence.");
+	need(observed, "Blocker must cite an observed branch user entry, unresolved or currently failed dispatch:N, or current failed/pending task:evidence.");
 }
 
 /** Pure semantic reducer; both append and replay run exactly this validation. */
@@ -408,6 +426,7 @@ export function reduce(previous: Graph | undefined, event: Event, userRef: (ref:
 		}
 		case "accept": {
 			const t = taskById(g, event.id);
+			requireCompletedExecution(g, t);
 			need(!t.acceptance && !t.state && t.revision === event.taskRevision && t.artifact === event.artifact, "Task is blocked, already accepted, or revision does not match.");
 			need(!prerequisites(t, g, mandatory(g)).length && !waitingAssignments(g, t).length, "Dependencies, children or assignments remain open.");
 			const proof = evidenceTargets(t);

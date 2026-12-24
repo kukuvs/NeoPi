@@ -1,4 +1,4 @@
-import { dispatchSettled, gateSummary, mandatory, missingProof } from "./graph.ts";
+import { dispatchSettled, failedExecution, gateFrontier, gateSummary, mandatory, missingProof } from "./graph.ts";
 import { prepare, type Journal } from "./journal.ts";
 import type { Request, Event } from "./schema.ts";
 
@@ -46,6 +46,13 @@ export function explainFailure(s: Journal, request: Request, entries: Branch, me
 		...(blocked>=0 ? {unresolved:{kind:"execution",ref:"dispatch:"+(blocked+1)}} : {}),
 		help:"Await native completion; do not retry an uncertain operation. Use receipts for observed settlement, not polling."};
 
+	const failed = g.tasks.find(t => !t.acceptance && failedExecution(g, t) && mandatory(g).has(t.id));
+	if (failed && !gateFrontier(g).runnable.length && (request.action === "finish" || request.action === "update")) {
+		const dispatch = failedExecution(g, failed)!;
+		return {...base,code:"FAILED_EXECUTION",dispatch,ref:`dispatch:${dispatch}`,
+			help:"The native execution failed or did not complete. Inspect its receipt. If it blocks delivery, finish with an execution blocker citing this dispatch and an accurate summary. A fresh attempt requires an explicit scoped handoff."};
+	}
+
 	const checks = [];
 	const required = mandatory(g);
 	for (const t of g.tasks) {
@@ -67,7 +74,7 @@ export function explainFailure(s: Journal, request: Request, entries: Branch, me
 		// Native dry-run only. The caller must submit the request, with a faithful
 		// summary of delivered and missing work, through the ordinary tool.
 		prepare(s,next,entries);
-		return {...base,code:"CHECK_OUTSTANDING",next,help:"If this check actually blocks delivery, finish once using this blocker and your own accurate summary (max 600 characters). Do not retry failed operations."};
+		return {...base,code:"CHECK_OUTSTANDING",next,help:"If this check actually blocks delivery, finish once using this blocker and your own accurate summary (max 2400 characters). Do not retry failed operations."};
 	}
 	if(request.action==="evidence" && task) {
 		if (task.acceptance) return {...base,code:"ALREADY_ACCEPTED",stop:true};

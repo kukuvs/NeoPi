@@ -65,3 +65,17 @@ The images use NeoPi’s sidebar, chat and footer renderers with local demo even
 ![Completed comparison](../../assets/detail.png)
 
 **After verification.** The sidebar shows three accepted tasks. The chat contains the checked annual difference.
+
+## Single-use assignment in 3.1.0-rc.2
+
+Open a trusted project folder in Autonomous mode. Replace ROLE with a role from `pi agent list` that requests `workspace.write` and has valid tool data consent.
+
+```text
+pi start -- --assign-once ROLE example.test.mjs -p "Have the assigned role create a self-contained numeric sorting check defining test() that returns true on success"
+```
+
+The grant expires on first write, session exit or after 15 minutes. It allows creation of one new file up to 64 KiB at the exact relative path in an existing folder. It grants no edit or shell access.
+
+- Node checks syntax for every new `.mjs` without executing it.
+- A `.test.mjs` also runs synchronously in QuickJS without imports, exports or host functions. The time limit is 500 ms. An exception or a result other than `true` prevents creation. Review test quality separately.
+- In print mode BLOCKED, PARTIAL or FAILED returns a nonzero exit code. Inspect the reported reason before proceeding. Never automatically repeat a denied operation.

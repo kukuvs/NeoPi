@@ -4,6 +4,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { getAgentConfigDir, getEffectiveAgentDefinitions, type ResolvedAgentDefinition } from "./definitions.ts";
 import { fixedRolePin, PI_MODEL_PINS, loadCapabilityContract, type CapabilityContract } from "../capabilities/contracts.ts";
+import { assertCapabilityDefinition } from "../launch/capability-binding.ts";
 import { splitModelRef } from "./model-refs.ts";
 
 export interface CapabilityCatalogEntry {
@@ -36,6 +37,7 @@ export interface CapabilityRouteRequest {
 	task: string;
 	environment: string;
 	requiredTools: string[];
+	requiredAnyTools?: string[][];
 	requiredShell?: "none" | "contractual";
 	requiredWriteScope?: "none" | "task-lease";
 	complexity: "T0" | "T1" | "T2" | "T3" | "T4";
@@ -83,18 +85,24 @@ function normalizeSearchPhrase(value: string): string {
 	return normalizeSearchText(value).trim().replace(/\s+/gu, " ");
 }
 
-/** Select one minimal route from already-authorized catalog entries. This does not grant authority. */
-export function recommendCapabilityRoute(
+function hasTool(entry: CapabilityCatalogEntry, tool: string): boolean {
+	return entry.tools.includes(tool) || Object.entries(entry.mcp.operations)
+		.some(([server, tools]) => entry.mcp.servers.includes(server) && tools.includes(tool));
+}
+
+/** Rank only caller-visible contracts satisfying every hard constraint. Consent is
+ * reported independently of capability and never granted by discovery. */
+export function rankCapabilityRoutes(
 	entries: readonly CapabilityCatalogEntry[],
 	request: CapabilityRouteRequest,
 	access?: (role: string) => string,
-): CapabilityRouteRecommendation | undefined {
-
+	limit = 4,
+): CapabilityRouteRecommendation[] {
 	const group = request.group ? OVERLAP_GROUPS[request.group] : undefined;
-	if (request.group && !group) return undefined;
+	if (request.group && !group) return [];
 	const unavailable = new Set(request.unavailableRoles ?? []);
 	const fits = (entry: CapabilityCatalogEntry) => !unavailable.has(entry.name) &&
-		(!Object.hasOwn(PI_MODEL_PINS, entry.name) || (() => {
+		entry.spawnable && (!Object.hasOwn(PI_MODEL_PINS, entry.name) || (() => {
 			const pin = fixedRolePin(entry.name)!;
 			return entry.defaultModel === pin.model && entry.defaultThinking === pin.thinking &&
 				entry.allowedModels.length === 1 && entry.allowedModels[0] === pin.model;
@@ -102,48 +110,49 @@ export function recommendCapabilityRoute(
 		entry.authority.environmentProfiles.includes(request.environment) &&
 		(request.requiredShell === undefined || entry.authority.shell === request.requiredShell) &&
 		(request.requiredWriteScope === undefined || entry.lens.writeScope === request.requiredWriteScope) &&
-		request.requiredTools.every((tool) => entry.tools.includes(tool) || Object.values(entry.mcp.operations).some((tools) => tools.includes(tool)));
+		request.requiredTools.every(tool => hasTool(entry, tool)) &&
+		(request.requiredAnyTools ?? []).every(group => group.length > 0 && group.some(tool => hasTool(entry, tool)));
 	const preferred = group?.prefer?.[request.workspaceMode ?? ""];
 	const primaryPool = group
-		? entries.filter((entry) => preferred ? entry.name === preferred : group.roles.includes(entry.name))
+		? entries.filter(entry => preferred ? entry.name === preferred : group.roles.includes(entry.name))
 		: [...entries];
-	const availablePrimaryPool = primaryPool.filter((entry) => !unavailable.has(entry.name));
 	let routeKind: CapabilityRouteRecommendation["routeKind"] = "primary";
-	let fallbackFrom: string[] = [];
-	let candidates = availablePrimaryPool.filter(fits);
-	if (candidates.length === 0 && group) {
-		// Keep unavailable primary metadata for fallback declarations, but never consider an unavailable role as a returned candidate.
-		const declaredFallbacks = [...new Set(primaryPool.flatMap((entry) => entry.fallbackRoles))];
-		candidates = entries.filter((entry) => !unavailable.has(entry.name) && declaredFallbacks.includes(entry.name) && fits(entry));
+	let candidates = primaryPool.filter(fits);
+	if (!candidates.length && group) {
+		const declaredFallbacks = new Set(primaryPool.flatMap(entry => entry.fallbackRoles));
+		candidates = entries.filter(entry => declaredFallbacks.has(entry.name) && fits(entry));
 		if (candidates.length) routeKind = "fallback";
 	}
-	const ranked = candidates.map((entry) => {
-		const relevance = score(entry, request.task).value;
-		const boundary = group?.prefer?.[request.workspaceMode ?? ""] === entry.name ? 10 : 0;
-		return { entry, score: relevance + boundary };
-	}).sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name));
-	const selected = preferReady(ranked, access)?.entry;
-	if (!selected || (!group && ranked[0]!.score === 0)) return undefined;
-	if (routeKind === "fallback") fallbackFrom = primaryPool.filter((entry) => entry.fallbackRoles.includes(selected.name)).map((entry) => entry.name);
-	const model = selected.defaultModel;
-	const thinking = selected.defaultThinking;
-	const rationale = [
- "Contract signals: " + (score(selected,request.task).signals.join(", ") || "lexical match") + ". Check actual write capability before scheduling.",
-		`Declared environment profile matches '${request.environment}'.`,
-		request.requiredTools.length ? `Contract declares every required tool: ${request.requiredTools.join(", ")}.` : "No additional tools were requested.",
-		`Role shell boundary is '${selected.authority.shell}' with write scope '${selected.lens.writeScope}'; these describe capability, not task authorization.`,
-		`${group ? `Candidate was limited to overlap group '${request.group}'.` : "Selected from caller-visible and spawnable installed roles."} ${routeKind === "fallback" ? `Fallback declared by ${fallbackFrom.join(", ")}; all hard filters were re-applied.` : "Primary route satisfies the selected route family's contract filters."}`,
-		"One route is recommended; do not fan out to other matches without independent work.",
-	];
-	return {
-		role: selected,
-		model,
-		thinking,
-		modelRationale: `Use the model and thinking level in the role contract (${model}, ${thinking}).`,
+	const ranked = candidates.map(entry => {
+		const relevance = score(entry, request.task);
+		if (!relevance.value && preferred !== entry.name) return { entry, score: 0, signals: relevance.signals, outbound: "irrelevant" };
+		return { entry, score: relevance.value + (preferred === entry.name ? 10 : 0), signals: relevance.signals,
+			outbound: access?.(entry.name) ?? "unchecked" };
+	}).filter(row => row.score > 0 && ["consent_bound", "no_consent", "unchecked"].includes(row.outbound))
+		.sort((a,b) => b.score - a.score || Number(b.outbound === "consent_bound") - Number(a.outbound === "consent_bound") || a.entry.name.localeCompare(b.entry.name));
+	// A comparably relevant, already consented route can avoid an approval step.
+	// Only promote a route with no additional tools or broader authority.
+	const selected = preferReady(ranked, access && (name => ranked.find(row => row.entry.name === name)?.outbound ?? "unavailable"));
+	if (selected && selected !== ranked[0]) ranked.splice(0, 0, ...ranked.splice(ranked.indexOf(selected), 1));
+	return ranked.slice(0, Math.max(1, Math.min(4, limit))).map(({entry, signals}) => ({
+		role: entry, model: entry.defaultModel, thinking: entry.defaultThinking,
+		modelRationale: `Use the role contract model and thinking level (${entry.defaultModel}, ${entry.defaultThinking}).`,
 		routeKind,
-		...(routeKind === "fallback" ? { fallbackFrom } : {}),
-		rationale,
-	};
+		...(routeKind === "fallback" ? { fallbackFrom: primaryPool.filter(p => p.fallbackRoles.includes(entry.name)).map(p => p.name) } : {}),
+		rationale: [
+			"Contract signals: " + (signals.join(", ") || "lexical match") + ".",
+			`Declared environment '${request.environment}', shell '${entry.authority.shell}', write scope '${entry.lens.writeScope}'.`,
+			request.requiredTools.length ? `Contract declares: ${request.requiredTools.join(", ")}.` : "No additional tools requested.",
+			"Alternatives are for recovery, not automatic fan-out.",
+		],
+	}));
+}
+
+/** Backward-compatible single-route API. */
+export function recommendCapabilityRoute(
+	entries: readonly CapabilityCatalogEntry[], request: CapabilityRouteRequest, access?: (role: string) => string,
+): CapabilityRouteRecommendation | undefined {
+	return rankCapabilityRoutes(entries, request, access, 1)[0];
 }
 
 const ROLE_FILE = /^([A-Za-z][A-Za-z0-9_-]{0,47})\.json$/;
@@ -184,6 +193,10 @@ export function getCapabilityCatalog(options: CapabilityCatalogOptions): Capabil
 		if (!visible) continue;
 		try {
 			const { contract } = loadCapabilityContract(agentDir, name);
+			// Discovery must agree with the exact launch binding, including tools.
+			assertCapabilityDefinition(contract, definition);
+			const denied = new Set((definition.denyTools ?? "").split(",").map(t => t.trim()));
+			if (contract.tools.some(tool => denied.has(tool))) continue;
 			if (Object.hasOwn(PI_MODEL_PINS, name)) {
 				const pin = fixedRolePin(name)!;
 				const model = splitModelRef(definition.model ?? "");

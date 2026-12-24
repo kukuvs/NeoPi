@@ -1,81 +1,72 @@
-const refined= true
-// Input has already passed domain, tool, environment and caller constraints.
-// Prefer a consented alternative only for a comparable, read-only local route.
-export function preferReady(ranked, access) {
- const best=ranked[0]
- if(!best || !access || best.score<=0)return best
- const local=e=>e.lens.readOnly && e.authority.shell==='none' && !e.mcp.servers.length &&
-   !e.tools.some(tool=>tool.startsWith('neopi_connector_'))
- if(!local(best.entry) || access(best.entry.name)==='consent_bound')return best
- const tools=new Set(best.entry.tools)
- return ranked.find(({entry,score})=>score>0 && score>=best.score*0.8 &&
-   local(entry) && entry.lens.writeScope===best.entry.lens.writeScope &&
-   entry.tools.length===tools.size && entry.tools.every(t=>tools.has(t)) &&
-   access(entry.name)==='consent_bound') ?? best
-}
-const statistics=/статист|подсч|посчит|агреги|вхожден|частот|сосчита|\b(?:count(?:s|ing|ed)?|frequenc\w*|aggregat\w*|statistic\w*|histograms?|profiling)\b/
-const extraction=/извле|прочит|вытащ|распозна[йвт]|\b(?:extract\w*|parse|ocr)\b/
-const concepts=[
- [/рост|сравн|процент|разниц|подсч|вычисл|расч[её]т|compute|percent|growth/,'compare deltas counts'],
- [/напиши|черновик|перепиши|сформулир|draft|rewrite/,'draft response'],
- [/извлек|выдели|extract/,'extract facts rows'],
- [statistics,'statistical profiling'],
- [extraction,'extract'],
- [/руководств|документаци|туториал|инструкци|runbook|tutorial/,'documentation tutorials'],
- [/перевед|перевод|локализ|translat/,'translate localize'],
- [/электронн.*таблиц|xlsx|excel|spreadsheet/,'workbook spreadsheet'],
- [/контейнер|dockerfile|docker compose/,'docker compose'],
- [/кубернет|k8s/,'kubernetes'],
- [/рефактор/,'refactor'],
- [/опечат|вычит/,'proofread'],
- [/дашборд|телеметри/,'dashboard telemetry'],
- [/презентац|слайд/,refined?'slide presentation':'slides presentation']
+// Language-neutral signals. Match both the request and the role's own contract
+// text against the same vocabulary; a signal never grants a tool or permission.
+const concepts = [
+ ['review', /\b(?:review\w*|audit\w*|inspect\w*|independent\w*)\b|ревью|аудит\p{L}*|независим\p{L}*/u],
+ ['security', /\b(?:secur\w*|vulnerabilit\w*|privacy|safety)\b|безопасност\p{L}*|уязвим\p{L}*|приватност\p{L}*/u],
+ ['correctness', /\b(?:correctness|accuracy|accurac\w*|validat\w*|verify|verification)\b|корректност\p{L}*|точност\p{L}*|верификац\p{L}*|провер\p{L}*/u],
+ ['tabular', /\b(?:csv|tsv|tabular|tables?|spreadsheets?|xlsx|excel)\b|таблиц\p{L}*|строк\p{L}*|столбц\p{L}*/u],
+ ['discovery', /\b(?:locat\w*|discover\w*|find|search\w*|list\w*)\b|найти|найд\p{L}*|поиск\p{L}*|список|перечисл\p{L}*/u],
+ ['document', /\b(?:documents?|pdf|docx|reports?)\b|документ\p{L}*|отч[её]т\p{L}*/u],
+ ['analysis', /\b(?:analy[sz]\w*|statistics?|statistical|profil\w*|quantitative)\b|анализ\p{L}*|аналит\p{L}*|статист\p{L}*/u],
+ ['counting', /\b(?:count\w*|frequenc\w*|aggregat\w*|histograms?|totals?|calculat\w*|comput\w*)\b|подсч\p{L}*|посчит\p{L}*|сосчит\p{L}*|агрегац\p{L}*|частот\p{L}*|вычисл\p{L}*|расч[её]т\p{L}*/u],
+ ['comparison', /\b(?:compar\w*|differenc\w*|delta\w*|growth|percent\w*)\b|сравн\p{L}*|разниц\p{L}*|рост\p{L}*|процент\p{L}*/u],
+ ['extraction', /\b(?:extract\w*|pars(?:e|ing|er)|ocr)\b|извлек\p{L}*|извлеч\p{L}*|распозна\p{L}*|парсинг\p{L}*/u],
+ ['reading', /\b(?:read(?:ing|er)?|inspect\w*|review\w*)\b|прочит\p{L}*|чтен\p{L}*|изуч\p{L}*|просмотр\p{L}*/u],
+ ['writing', /\b(?:writ(?:e|ing|er|ten)|draft\w*|author\w*|compos\w*)\b|напис\p{L}*|напиш\p{L}*|пиш\p{L}*|сформулир\p{L}*|черновик\p{L}*/u],
+ ['editing', /\b(?:edit\w*|rewrit\w*|revis\w*|correct\w*)\b|редакт\p{L}*|перепиш\p{L}*|исправ\p{L}*/u],
+ ['proofreading', /\b(?:proofread\w*|copyedit\w*|spelling|grammar)\b|вычит\p{L}*|опечат\p{L}*|граммат\p{L}*/u],
+ ['translation', /\b(?:translat\w*|localiz\w*|localis\w*)\b|перевод\p{L}*|перевед\p{L}*|локализ\p{L}*/u],
+ ['documentation', /\b(?:documentat\w*|tutorial\w*|runbooks?|manuals?)\b|документац\p{L}*|руководств\p{L}*|инструкци\p{L}*|туториал\p{L}*/u],
+ ['code', /\b(?:code(?:base|s)?|software|programming|typescript|javascript|python|java|kotlin|rust)\b|исходни\p{L}*|программ\p{L}*|код(?:а|у|ом|е|ы|ов)?\b/u],
+ ['implementation', /\b(?:implement\w*|fix(?:es|ing)?|patch\w*|modif\w*|develop\w*)\b|реализ\p{L}*|почин\p{L}*|исправ\p{L}*|добав\p{L}*|измен\p{L}*/u],
+ ['refactoring', /\brefactor\w*\b|рефактор\p{L}*/u],
+ ['testing', /\b(?:test\w*|regression\w*|verif\w*)\b|тест\p{L}*|провер\p{L}*/u],
+ ['diagnosis', /\b(?:debug\w*|diagnos\w*|incident\w*|troubleshoot\w*)\b|отлад\p{L}*|диагност\p{L}*|инцидент\p{L}*/u],
+ ['planning', /\b(?:plan(?:ning|ner|s)?|architect\w*|design\w*)\b|планир\p{L}*|архитект\p{L}*|проектир\p{L}*/u],
+ ['spreadsheet', /\b(?:xlsx|excel|spreadsheet\w*|workbook\w*)\b|электронн\p{L}*\s+таблиц\p{L}*/u],
+ ['database', /\b(?:sql|databases?|postgres\w*|mysql)\b|баз\p{L}*\s+данн\p{L}*/u],
+ ['containers', /\b(?:docker\w*|containers?|kubernetes|k8s)\b|контейнер\p{L}*|кубернет\p{L}*/u],
+ ['presentation', /\b(?:slides?|presentations?)\b|презентац\p{L}*|слайд\p{L}*/u],
+ ['visual', /\b(?:visual\w*|graphics?|illustrat\w*|figma|ui)\b|визуал\p{L}*|дизайн\p{L}*/u],
+ ['telemetry', /\b(?:telemetry|dashboards?|observability|metrics?)\b|телеметри\p{L}*|дашборд\p{L}*|метрик\p{L}*/u],
 ]
-const tokens=s=>s.toLowerCase().match(/[\p{L}]{3,}/gu)||[]
-const stop=new Set(tokens('the are and task file files with for use using only this from into local offline read write without must provide allowed output source result report data text input tools work document analysis без для или все только файл файла файлов текст при это'))
-export function score(entry,task){
- const s=task.toLowerCase().replace(/(?:без |не |no |without |do not )(?:запис\p{L}*|писать|изменять|writ\w*|edit\w*|git|network|сети)/gu,' ')
- const main=new Set(tokens(entry.taskTypes.join(' ')))
- const domain=new Set(tokens([entry.purpose,...entry.competencies].join(' ')))
- const tools=new Set(entry.tools)
- const terms=new Set(tokens(s).filter(t=>!stop.has(t)))
- const signals=[]
- let value=entry.name.startsWith('user-') && s.split(/[^a-z0-9-]+/).includes(entry.name)?48:0
- for(const t of terms){
-  if(main.has(t))value+=4
-  else if(domain.has(t))value+=2
-  else if(tools.has(t))value+=1
+const stop = new Set('the are and task file files with for use using only this from into local offline read write without must provide allowed output source result report data text input tools work document analysis без для или все только файл файла файлов текст при это'.split(' '))
+const normalize = s => s.normalize('NFKC').toLowerCase()
+const words = s => (normalize(s).match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !stop.has(w))
+const signalsFor = s => concepts.filter(([,re]) => re.test(s)).map(([name]) => name)
+
+export function score(entry, task) {
+ const s = normalize(task)
+ const mainText = normalize(entry.taskTypes.join(' '))
+ const domainText = normalize([entry.purpose, ...entry.competencies].join(' '))
+ const main = new Set(words(mainText)), domain = new Set(words(domainText))
+ const mainSignals = new Set(signalsFor(mainText)), domainSignals = new Set(signalsFor(domainText))
+ const requested = signalsFor(s)
+ let value = 0
+ for (const w of new Set(words(s))) value += main.has(w) ? 3 : domain.has(w) ? 1 : 0
+ const signals = []
+ for (const signal of requested) {
+  if (mainSignals.has(signal)) { value += 12; signals.push(signal) }
+  else if (domainSignals.has(signal)) { value += 7; signals.push(signal) }
  }
- for(const [re,words] of concepts)if(re.test(s)){
-  const hits=tokens(words).filter(w=>main.has(w)||domain.has(w))
-  if(hits.length){signals.push(...hits);value+=hits.length*8+(refined?hits.filter(t=>main.has(t)).length*3:0)}
- }
- // A shell prohibition on the task is different from a role whose contract lacks shell.
- // Hard shell constraints remain in the native filter even if the answer is no-route.
- const source=/\.(?:[cm]?[jt]sx?|py|go|rs|kt|java|cpp|cs|rb)\b|\b(?:typescript|javascript|python|codebase)\b|исходни|программн.{1,8}код/.test(s)
- const change=/исправ|реализ|добав|измен|почин|implement|(?:^|\W)(?:fix|patch|edit|modify)\b/.test(s)
- if(source&&change&&!/перевед|translate|refactor|рефактор|тест(ы|ов)? для|regression tests?/.test(s)){
-  if(main.has('code')&&main.has('change')&&tools.has('edit')){
-   value+=22
-   signals.push('source change')
-   if(/worktree/.test(s)?domain.has('worktree'):main.has('direct'))value+=7
-  }else if(!main.has('code')&&!domain.has('code')&&!domain.has('software')&&!main.has('implementation')&&!domain.has('implementation')&&!main.has('javascript')&&!main.has('python')){
-   return {value:0,signals:[]}
-  }
- }
- const authored=/tutorial|runbook|руководств|туториал|написать инструкц|напиши инструкц|перевед|translate|proofread/.test(s)
- // Derive formats from the available contract. A subject noun alone is not
- // an extraction request; respect authorship and analysis of existing data.
- const labels=new Set(s.match(/[a-z][a-z0-9_]*/g)||[])
- const format=[...tools].some(tool=>{const m=/^doc_([a-z0-9]+)_extract$/.exec(tool);return m&&labels.has(m[1])})
- if(format&&!authored&&(!statistics.test(s)||extraction.test(s))){
-  value+=12+(refined&&main.has('extract')?3:0); signals.push('typed extraction')
- }
- if(value>0&&[...tools].some(tool=>tool.includes('_')&&labels.has(tool))){
-  value+=5;signals.push('named tool')
- }
- if(value&&entry.lens.readOnly&&entry.authority.shell==='none'&&!entry.mcp.servers.length&&!authored){
-  value+=2;signals.push('read-only')
- }
- return {value,signals}
+ // Explicit task intent matters more than shared subject nouns.
+ const intents = ['review','correctness','security','discovery','extraction','counting','comparison','translation','proofreading','writing','editing','refactoring','implementation','testing','diagnosis','planning']
+ const wanted = requested.filter(x => intents.includes(x))
+ if (wanted.length && !wanted.some(x => signals.includes(x))) return {value:0, signals:[]}
+ if (value && entry.lens.readOnly && entry.authority.shell === 'none' && !entry.mcp.servers.length) value += 1
+ return {value, signals}
+}
+
+// Input must be sorted by relevance and already satisfy hard constraints.
+export function preferReady(ranked, access) {
+ const best = ranked[0]
+ if (!best || !access || best.score <= 0) return best
+ const local = e => e.lens.readOnly && e.authority.shell === 'none' && !e.mcp.servers.length &&
+   !e.tools.some(tool => tool.startsWith('neopi_connector_'))
+ if (!local(best.entry) || access(best.entry.name) === 'consent_bound') return best
+ const tools = new Set(best.entry.tools)
+ return ranked.find(({entry,score}) => score > 0 && score >= best.score * 0.8 &&
+   local(entry) && entry.lens.writeScope === best.entry.lens.writeScope &&
+   entry.tools.length === tools.size && entry.tools.every(t => tools.has(t)) &&
+   access(entry.name) === 'consent_bound') ?? best
 }

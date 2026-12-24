@@ -1,3 +1,5 @@
+import {getOnce,writeOnce} from './runtime/once.mjs'
+import {checkScript} from './runtime/check-script.mjs'
 import {taskAuthority} from './runtime/task-authority.mjs'
 import {connectorToolName} from './runtime/connectors.mjs'
 import {compact} from './core/resolve.mjs'
@@ -65,8 +67,21 @@ export default function neoPiBridge(pi:any){
     const accessFile=join(roleRoot(agentDir),'access-'+role+'.json')
     const access=existsSync(accessFile)?JSON.parse(readFileSync(accessFile,'utf8')):legacyRoleAccess(agentDir,role)
     const assigned=access.paths
+    const binding={profile:profileRoot(),role,root:process.env.NEOPI_WORK}
+    const slot=process.env.NEOPI_ONCE_TOKEN&&capIds.includes('workspace.write')?getOnce(binding):null
+    const test=slot?.path?.endsWith('.test.mjs')
+    const once=slot?{
+      path:slot.path,only:!access.capabilities.includes("workspace.write"),
+      description:' Single assigned new file '+slot.path+(test?' must define synchronous test() returning true in isolated QuickJS, no imports, exports or host APIs.':''),
+      async run({path,content}:any){
+        if(test)await checkScript(content)
+        authority.validate()
+        return {...writeOnce({...binding,path,content}),...(test?{isolatedTest:true}:{})}
+      }
+    }:undefined
+    const extra=once?['workspace.write']:[]
     const installed=['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','memory.role.read']
-    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:access.requests,installed,policy:capIds,approved:access.capabilities,assignedPaths:assigned})
+    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:[...access.requests,...extra],installed,policy:capIds,approved:[...access.capabilities,...extra],assignedPaths:assigned,once})
   }
   const connectorPolicyFile=join(profileRoot(),'connectors-policy.json')
   if(existsSync(connectorPolicyFile)){
@@ -110,6 +125,7 @@ export default function neoPiBridge(pi:any){
     lastTool='';lastOperation=''
     bound=bindInstructions(profile,role,body+addition)
     sessionInstructions='[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)
+    if(lead&&delegate)sessionInstructions+='\nFor Swarm, agent_catalog recommend_batch performs search and detail together. Use a single batch with limit 2 and requiredTools (neopi_read for file work, requiredAnyTools [["neopi_ls","neopi_find"]] for discovery). For each independent check choose a different qualified route when possible. Pass only relative file names. Use team_execute once, wait for automatic results, inspect task_graph receipts once, team_review each verified child, then team_finish with the complete answer.'
     return {systemPrompt:e.systemPrompt+'\n'+sessionInstructions}
   })
   const outboundGuard=(e:any,ctx:any)=>{

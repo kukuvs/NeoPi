@@ -108,7 +108,7 @@ export function renderAgentListReminder(_entries: AgentListEntry[], options: Age
 	const awaitAllLaunches = options.awaitAllLaunches === true;
 	const body = [
 		"Delegation-only coordinator: do not enumerate installed roles, even when the catalog is large.",
-		"For each new executable goal or changed domain, use agent_catalog action recommend (task, environment, requiredTools, complexity, applicable boundaries; omit group initially). Check fit, use bounded domain/tool search when absent or mismatched, then load selected detail. Reuse unchanged compatible choices. Pages: at most 12 roles.",
+		"Use agent_catalog recommend for one goal or recommend_batch with tasks [{id, task, environment, complexity, requiredTools, requiredAnyTools}] for independent goals. Limit controls routes per goal, up to four. Use exact role tool names such as neopi_read. For unknown file locations require neopi_read and an any-of group of neopi_ls/neopi_find. Inspect returned tools, scope and outbound status. Pass qualified alternatives to team_execute for recovery. Load detail only when needed. Reuse unchanged compatible choices.",
 		"Prefer an equally eligible domain specialist, not a habitual generic role. Compare competencies, tools/MCP operations, authority, restrictions and acceptance. Respect canonical/security boundaries and allowed-model pins. One specialist may suffice; no role rotation or needless fan-out.",
 		"Use exact returned names for subagent.agent. Supply a self-contained objective, paths, scope and checks. Never invent roles or capabilities.",
 		...renderToolReturnRules(awaitAllLaunches),

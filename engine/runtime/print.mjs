@@ -18,10 +18,12 @@ export function printState(){
       if(event.toolName==='task_graph'&&data?.swarm?.active>0)scheduled=true
       if(['team_finish','task_graph'].includes(event.toolName)&&typeof data?.summary==='string'&&['SUCCESS','BLOCKED','PARTIAL','FAILED'].includes(data.accepted)){
         terminal=true
-        summary=data.summary
+        summary=data.accepted==='SUCCESS'?data.summary:data.accepted+' — '+data.summary
+        if(data.accepted!=='SUCCESS')failed=data.accepted
       }
     }
     if(event.type!=='agent_end')return
+    if(typeof failed==='string')return {error:summary}
     if(failed)return {error:'NeoPi model request failed or was cancelled'}
     if(scheduled&&!terminal)return
     return summary||text?{text:summary||text}:{error:'No final text received'}

@@ -39,7 +39,7 @@ const check = cmd("evidence", { ...task, taskRevision, artifact: Ref, evidence: 
 const accept = cmd("accept", { ...task, taskRevision, artifact: Ref, evidence: list(Id, 12, 1) });
 const reconcile = cmd("reconcile", { ...W, dispatch: T.Integer({ minimum: 1, maximum: MAX_DISPATCHES }) });
 const finish = cmd("finish", { ...W, outcome: T.Union([T.Literal("SUCCESS"), T.Literal("PARTIAL"), T.Literal("BLOCKED")]),
-	summary: text(600), blocker: T.Optional(source) });
+	summary: text(2400), blocker: T.Optional(source) });
 const status = cmd("status", { objective: T.Optional(Id) });
 const get = cmd("get", { id: Id, objective: T.Optional(Id) });
 const history = cmd("history", { offset: T.Optional(T.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })) });

@@ -15,7 +15,7 @@ export function coordinatorBody(profile){
 }
 
 const secret = /(?:\b(?:password|passwd|secret|token|credential|api[_ -]?key|client[_ -]?secret)\b\s*[:=]\s*\S+|\b[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY)[A-Z0-9_]*\s*=\s*\S+|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b|-----BEGIN [^-]+ PRIVATE KEY-----|\bBearer\s+\S{6,}|:\/\/[^\s/:]+:[^\s/@]+@)/iu
-const local = /(?:\b[A-Z]:\\[^\s"'<>]+|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+(?:\\[^\s"']*)?|(?:^|[\s"'=])\/(?:home|Users|root|tmp|private|var|etc|opt|mnt|Volumes|workspace)\/[^\s"']+|(?:^|[\s"'=])\\(?:Users|home|root|tmp|private|var|etc|opt|mnt|Volumes|workspace)\\[^\s"']+|\b~\/[^\s"']+)/iu
+const local = /(?:\b[A-Z]:[\\/][^\s"'<>]+|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+(?:\\[^\s"']*)?|(?:^|[\s"'=])\/(?:home|Users|root|tmp|private|var|etc|opt|mnt|Volumes|workspace)\/[^\s"']+|(?:^|[\s"'=])\\(?:Users|home|root|tmp|private|var|etc|opt|mnt|Volumes|workspace)\\[^\s"']+|\b~\/[^\s"']+)/iu
 
 export function instructionHash(text) { return createHash('sha256').update(String(text)).digest('hex') }
 
@@ -43,7 +43,7 @@ export function bindInstructions(profile,role,text){
   return text+'\n[policy '+policyFingerprint+' '+instructionHash(suffix)+' '+(role==='coordinator'?readMode(profile):'worker')+']'
 }
 
-const windowsPath=/\b[A-Z]:\\[^\s"'<>]+/giu
+const windowsPath=/\b[A-Z]:[\\/][^\s"'<>]+/giu
 const unixPath=/(?:^|[\s"'=])\/(?:home|Users|root|tmp|private|var|etc|opt|mnt|Volumes|workspace)\/[^\s"']+/giu
 export function sanitizeOutboundPayload(payload){
   const redactSystem=text=>text.replace(/\[NEOPI_STUDIO\]/gu,'').replace(windowsPath,'[local path]').replace(unixPath,' [local path]')
@@ -127,6 +127,8 @@ function hasToolData(payload){
 }
 
 export function assertOutboundAllowed(payload, options) {
+  // A path mask must never hide a credential from the outbound gate.
+  if(inspectOutbound(payload).reason==='secret')throw Object.assign(Error('Outbound request blocked (secret)'),{code:'NEOPI_OUTBOUND_BLOCKED',reason:'secret'})
   const clean=sanitizeOutboundPayload(payload)
   const result = isOutboundAllowed(clean, options)
   if (!result.ok) {

@@ -107,6 +107,7 @@ engine/profile.mjs
 engine/provider-guard-install.mjs
 engine/runtime/admin.mjs
 engine/runtime/bank.mjs
+engine/runtime/check-script.mjs
 engine/runtime/connectors.mjs
 engine/runtime/generated.mjs
 engine/runtime/import-grants.mjs
@@ -116,6 +117,7 @@ engine/runtime/memory-cli.mjs
 engine/runtime/memory-editor.mjs
 engine/runtime/memory-engine.mjs
 engine/runtime/memory-prompt.mjs
+engine/runtime/once.mjs
 engine/runtime/package-admin.mjs
 engine/runtime/package-grants.mjs
 engine/runtime/package-migration.mjs

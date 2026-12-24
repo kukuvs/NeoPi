@@ -15,7 +15,7 @@ import { normalizeEnqueueRequest } from "./time-budget.ts";
 import { registerOutcomeDelivery } from "./outcome-delivery.ts";
 import type { AgentView } from "./presentation.ts";
 import { dispatchEvent, inspectDispatch, isLaunch, type ReceiptReader } from "./executions.ts";
-import { dispatchSettled, gateSummary, mandatory, need, taskById, taskState } from "./graph.ts";
+import { dispatchSettled, gateSummary, mandatory, need, requireCompletedExecution, taskById, taskState } from "./graph.ts";
 import { canRecordHold, eligibleAssistant, FEEDBACK, freshMilestones, JOURNAL, latestAssistant, prepare, readJournal, type Journal } from "./journal.ts";
 import { classifyUserControl, parseOwnerCommand, type OwnerCommand } from "./owner-command.ts";
 import { createSwarmPump, swarmStatus } from "./scheduler.ts";
@@ -481,7 +481,16 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 				}
 				if (r.action === "receipts") {
 					need(s.graph?.objective === r.objective, "Not the current objective.");
-					return result(await inspectReceipts(s, ctx, lookup, planningGuard(s)));
+					const atEpoch = epoch, atInput = inputSerial;
+					try { return result(await inspectReceipts(s, ctx, lookup, planningGuard(s))); }
+					catch (cause) {
+						// A receipt query is read-only. Refresh once when native settlement
+						// advanced this same owned objective during the inspection.
+						const fresh = read(ctx);
+						if (!current(ctx) || epoch !== atEpoch || inputSerial !== atInput || signal?.aborted || ctx.signal?.aborted ||
+							fault || fresh.corrupt || fresh.digest === s.digest || fresh.graph?.objective !== r.objective || lineage(ctx, fresh)) throw cause;
+						return result(await inspectReceipts(fresh, ctx, lookup, planningGuard(fresh)));
+					}
 				}
 				if (r.action === "assess") {
 					const graph = s.graph;
@@ -582,6 +591,17 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 					}
 					const next = append(ctx, s, r);
 					return result({ ...base, revision: next.revision, accepted: r.outcome, summary: r.summary, blocker: r.blocker }, { terminate: true });
+				}
+				if ((r.action === "review" || r.action === "accept") && g) {
+					const task = taskById(g, r.id);
+					requireCompletedExecution(g, task);
+					const binding = task.attempts.findLast(a => !a.withdrawn)?.binding;
+					if (binding) {
+						const dispatch = g.dispatches[binding.dispatch - 1];
+						const observed = await inspectDispatch(dispatch, ctx.sessionManager, readReceipt);
+						stillCurrent();
+						need(observed && isDeepStrictEqual(observed, dispatch.settlement), "Native settlement is stale, foreign or unavailable. Review denied.");
+					}
 				}
 				const events: Event[] = r.action === "open" || r.action === "review" ? packetEvents(s,r,branch(ctx),ctx.sessionManager.getSessionId()) : [r];
 				let next = s;

@@ -55,7 +55,7 @@ function importAccess(profile,pkg,local){
 }
 let projections
 function projectedPackagesCached(profile){return projections??=new Map(projectedPackages(profile).map(p=>[p.previousId,p]))}
-export function renderPackages(profile,output,config,defaults,grants){
+export function renderPackages(profile,output,config,defaults,grants,{onceRole}={}){
  projections=undefined
  const rows=[],pins={}
  const write=(file,value)=>{
@@ -85,11 +85,13 @@ export function renderPackages(profile,output,config,defaults,grants){
   const tools=capabilities.map(c=>map[c][1])
   if(id==='mini-analyst'&&config.contextMode)tools.push('ctx_execute','ctx_search')
   if(id==='reader'&&process.env.NEOPI_READER_FILE)tools.push('neopi_read')
+  // Session-only tool exposure. The access record below remains unchanged.
+  if(id===onceRole&&requested.some(t=>t==='write'||t==='workspace.write'))tools.push('neopi_write')
   tools.push(...ops.tools)
   const ctx=tools.includes('ctx_search')
   const extensions=ctx?[join(process.env.NEOPI_BRIDGE,'..','selective.ts').replaceAll('\\','/')]:[]
   const skills=p.dir?presentSkills(p,profile):[]
-  const resolved=resolvePackage(p,profile,{model,consent:true,tools:[...tools,...capabilities,...capabilities.map(c=>map[c][0]),...ops.entries.map(e=>e.connector),...(id==='coordinator'?requested:[])],skills,mcp:ops.entries.filter(e=>e.connector==='mcp').map(e=>e.server).filter(Boolean),disabled:state.disabled,quarantined:state.quarantined})
+  const resolved=resolvePackage(p,profile,{model,consent:true,tools:[...tools,...capabilities,...capabilities.map(c=>map[c][0]),...ops.entries.map(e=>e.connector),...(id===onceRole?['write','workspace.write']:[]),...(id==='coordinator'?requested:[])],skills,mcp:ops.entries.filter(e=>e.connector==='mcp').map(e=>e.server).filter(Boolean),disabled:state.disabled,quarantined:state.quarantined})
   const row={id,previousId,origin:p.origin,description:p.description,version:p.version,thinking,tools:[...new Set(tools)],skills,requested,...resolved}
   rows.push(row)
   if(!['READY','DEGRADED'].includes(resolved.status)){assert(!isService,'Unavailable service package');continue}
@@ -112,7 +114,7 @@ export function renderPackages(profile,output,config,defaults,grants){
    ...(ctx?['extensions: '+extensions.join(', ')]:[]),'skills: none','spawning: false','no-context-files: true','visible-to: root',
    'mode: background','async: true','auto-exit: true','system-prompt: replace','session-mode: standalone',
    'parent-close-policy: terminate','timeout: 300','---','',body,''].join('\n')
-  const writable=capabilities.some(c=>['workspace.write','workspace.edit'].includes(c))
+  const writable=tools.includes("neopi_write")||capabilities.some(c=>['workspace.write','workspace.edit'].includes(c))
   write('agents/'+id+'.md',definition)
   write('policy/capabilities/roles/'+id+'.json',{schemaVersion:1,name:id,purpose,competencies:p.competencies.length?p.competencies:[purpose],taskTypes:[purpose],
    defaultModel:model,defaultThinking:thinking,allowedModels:[model],tools:actual,extensions,mcp:{servers:[],operations:{}},

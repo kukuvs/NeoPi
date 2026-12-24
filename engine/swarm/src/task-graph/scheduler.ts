@@ -185,7 +185,8 @@ export function createSwarmPump(services: SwarmPumpServices) {
 							if (graph?.objective !== q.objective || !attempt) continue;
 							if (failure.notStarted && !attempt.binding && !attempt.withdrawn) services.append({ action: "withdraw", objective: q.objective, expectedRevision: q.expectedRevision, id: q.id, attempt: q.attempt, reason: "Native dispatch confirmed not started." });
 							services.append({ action: "swarm_hold", id: q.id, attempt: q.attempt,
-								reason: failure.retry ? "CAPACITY: native admission refused before launch." : `${failure.code}: inspect native state before recovery.` });
+								reason: failure.code === "CAPACITY" ? "CAPACITY: native admission refused before launch." :
+									failure.code === "PREFLIGHT" && failure.retry ? "PREFLIGHT: native preflight refused before launch." : `${failure.code}: inspect native state before recovery.` });
 							if (failure.retry && capacityRecovery(services.get(), q)) {
 								const timer = setTimeout(() => {
 									timers.delete(timer);

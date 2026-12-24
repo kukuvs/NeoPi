@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import {verifyProviderGuard} from './provider-guard-install.mjs'
 import {isOutboundAllowed,resolveOutboundInstructions} from './outbound.mjs'
 import {connectorRoleBindings} from './runtime/connectors.mjs'
+import {createOnce,closeOnce} from './runtime/once.mjs'
 const home=fs.realpathSync.native(import.meta.dirname)
 const path=(...a)=>join(home,...a)
 const local=profileRoot(),agent=join(local,'agent'),swarm=path('swarm')
@@ -63,6 +64,13 @@ if(action==='login'){
 }
 const launchArgs=process.argv.slice(4)
 delete process.env.NEOPI_READER_FILE
+delete process.env.NEOPI_ONCE_TOKEN
+let onceRole,oncePath
+if(launchArgs[0]==='--assign-once'){
+  assert(action==='start'&&arg==='--'&&launchArgs.length===5&&/^[a-z][a-z0-9-]{0,47}$/.test(launchArgs[1])&&['-p','--print'].includes(launchArgs[3])&&launchArgs[4].trim()&&!launchArgs[4].startsWith('-'),'Expected --assign-once <role> <relative-new-file.mjs> -p <prompt>')
+  onceRole=launchArgs[1];oncePath=launchArgs[2]
+  launchArgs.splice(0,3)
+}
 if(['start','rpc'].includes(action)&&arg==='--'&&launchArgs[0]==='--reader-file'){
   const file=launchArgs[1]
   assert(typeof file==='string'&&/^[^.:/\\-][^:]*$/u.test(file)&&!/[\x00-\x1f]/u.test(file),'Expected a relative workspace file')
@@ -122,7 +130,7 @@ save(join(agent,'context-fold.json'),json({foldAt:0.45,coldFoldAt:0.45,tail:2000
 profileInstructions(local,'coordinator',true)
 const {rows,pins}=materialize(agent,output=>renderPackages(local,output,config,{...basePins,
   coordinator:{model:config.coordinatorModel??'openai/gpt-6.1-sol',thinking:'medium'},
-  'memory-editor':{model:process.env.NEOPI_MEMORY_MODEL,thinking:'off'}},connectorPolicy?.grants??[]))
+  'memory-editor':{model:process.env.NEOPI_MEMORY_MODEL,thinking:'off'}},connectorPolicy?.grants??[],{onceRole}))
 const generated=roleRoot(agent)
 const workers=Object.keys(pins)
 for(const name of ['coordinator',...workers])profileInstructions(local,name,true)
@@ -135,6 +143,7 @@ const {resolveLaunchCapabilityBinding}=await import('./swarm/src/launch/capabili
 const requestedWork=(action==='start'||action==='rpc'&&arg==='--')&&process.env.NEOPI_LAUNCH_CWD
 if(requestedWork)assert(isAbsolute(requestedWork)&&!requestedWork.startsWith('\\\\'),'Expected a local project directory')
 const project=requestedWork&&fs.realpathSync.native(requestedWork)
+if(onceRole)assert(project,'One-shot assignment requires an explicit workspace')
 const work=project||join(local,'work')
 if(project)process.env.NEOPI_LAUNCH_CWD=project
 else delete process.env.NEOPI_LAUNCH_CWD
@@ -157,23 +166,33 @@ const extensions=['swarm/src/index.ts','node_modules/context-fold/index.ts','ext
 const args=[cli,'--no-extensions','--no-context-files','--no-skills','--no-mcp','--no-prompt-templates',
   ...extensions.flatMap(f=>['-e',path(f)])]
 if(action==='start'||action==='rpc'){
-  process.env.NEOPI_INTERACTIVE=action==='start' && process.stdin.isTTY && process.stdout.isTTY && !launchArgs.some(a=>a==='-p'||a==='--print')?'1':'0'
-  if(action==='rpc')args.push('--mode','rpc')
-  if(action==='start'&&arg!==undefined){
-    assert(arg==='--','Pass Pi arguments after --')
-    for(const value of launchArgs){
-      assert(!value.startsWith('@')&&(!value.startsWith('-')||['-c','--continue','-r','--resume','-p','--print'].includes(value)),'Unsupported launch option or file input')
-      args.push(value)
+  let onceToken
+  if(onceRole){
+    assert(pins[onceRole]&&rows.some(r=>r.id===onceRole&&['READY','DEGRADED'].includes(r.status)),'Unavailable one-shot role')
+    onceToken=createOnce({profile:local,role:onceRole,root:work,path:oncePath,model:pins[onceRole].model})
+    process.env.NEOPI_ONCE_TOKEN=onceToken
+  }
+  try{
+    process.env.NEOPI_INTERACTIVE=action==='start' && process.stdin.isTTY && process.stdout.isTTY && !launchArgs.some(a=>a==='-p'||a==='--print')?'1':'0'
+    if(action==='rpc')args.push('--mode','rpc')
+    if(action==='start'&&arg!==undefined){
+      assert(arg==='--','Pass Pi arguments after --')
+      for(const value of launchArgs){
+        assert(!value.startsWith('@')&&(!value.startsWith('-')||['-c','--continue','-r','--resume','-p','--print'].includes(value)),'Unsupported launch option or file input')
+        args.push(value)
+      }
     }
-  }
-  if(action==='start'&&launchArgs.length===2&&['-p','--print'].includes(launchArgs[0])&&launchArgs[1].trim()&&!launchArgs[1].startsWith('-')){
-    const {printPrompt}=await import('./runtime/print.mjs')
-    await printPrompt(args.slice(0,-2),work,launchArgs[1])
-    process.exit(process.exitCode??0)
-  }
-  const result=spawnSync(process.execPath,args,{cwd:work,stdio:'inherit',env:process.env})
-  if(result.error)throw result.error
-  process.exit(result.status??1)
+    if(action==='start'&&launchArgs.length===2&&['-p','--print'].includes(launchArgs[0])&&launchArgs[1].trim()&&!launchArgs[1].startsWith('-')){
+      const {printPrompt}=await import('./runtime/print.mjs')
+      const assignment=onceRole?JSON.stringify({role:onceRole,newFile:oncePath,isolatedTest:oncePath.endsWith('.test.mjs')}):null
+      await printPrompt(args.slice(0,-2),work,launchArgs[1]+(assignment?'\nOwner assigned one new file via neopi_write for this request only. Delegate to the assigned role. '+assignment:''))
+    }else{
+      const result=spawnSync(process.execPath,args,{cwd:work,stdio:'inherit',env:process.env})
+      if(result.error)throw result.error
+      process.exitCode=result.status??1
+    }
+  }finally{if(onceToken)closeOnce(local,onceToken);delete process.env.NEOPI_ONCE_TOKEN}
+  process.exit(process.exitCode??0)
 }
 assert(['doctor','setup','context','memory'].includes(action),'setup | doctor | start | rpc | context on|off | memory on|off')
 console.log(json({trust:trustSummary(local),packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))
