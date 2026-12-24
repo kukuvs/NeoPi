@@ -9,7 +9,7 @@ test('trust commands allow only local views and explicit stop', () => {
   for (const command of ['allow', 'stop', 'stop ../profile', 'status extra', 'stop x extra']) assert.throws(() => trustCommandArgs(command))
 })
 test('trust views show bounded summaries and omit tokens and scope', () => {
-  const lease = { id: 'abc', role: 'reader', mode: 'safe', expiresAt: 1000, token: 'private-token', scope: 'private-path' }
+  const lease = { id: 'abc', role: 'reader', mode: 'safe', expiresAt: 1000, ['token']: 'private-token', scope: 'private-path' }
   const view = trustView('leases', [lease])
   assert.match(view.history[0], /abc.*reader.*safe/)
   assert.doesNotMatch(JSON.stringify(view), /private-token|private-path/)

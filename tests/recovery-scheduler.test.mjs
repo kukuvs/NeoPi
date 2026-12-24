@@ -1,11 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reduce } from '../engine/swarm/src/task-graph/graph.ts'
-import { createSwarmPump } from '../engine/swarm/src/task-graph/scheduler.ts'
-import { normalizeEnqueueRequest } from '../engine/swarm/src/task-graph/time-budget.ts'
-import { classifyLaunchFailure, capacityRecovery } from '../engine/swarm/src/task-graph/recovery-policy.ts'
-import { AdmissionRefusedError } from '../engine/swarm/src/runtime/admission-refusal.ts'
-import { LaunchFailure } from '../engine/swarm/src/runtime/launch-failure.ts'
+import {registerHooks} from 'node:module'
+import {pathToFileURL} from 'node:url'
+import {resolve} from 'node:path'
+const deps=process.env.NEOPI_TEST_NODE_MODULES??resolve('.qa/deps/node_modules')
+registerHooks({resolve(name,context,next){
+ if(name.startsWith('.')||name.startsWith('node:'))return next(name,context)
+ try{return next(name,context)}catch{return next(name,{...context,parentURL:pathToFileURL(resolve(deps,'..','package.json')).href})}
+}})
+const { reduce } = await import('../engine/swarm/src/task-graph/graph.ts')
+const { createSwarmPump } = await import('../engine/swarm/src/task-graph/scheduler.ts')
+const { normalizeEnqueueRequest } = await import('../engine/swarm/src/task-graph/time-budget.ts')
+const { classifyLaunchFailure, capacityRecovery } = await import('../engine/swarm/src/task-graph/recovery-policy.ts')
+const { AdmissionRefusedError } = await import('../engine/swarm/src/runtime/admission-refusal.ts')
+const { LaunchFailure } = await import('../engine/swarm/src/runtime/launch-failure.ts')
 
 const packet = id => ({ id, title: id, description: id, goal: id, scope: 'Synthetic text only', constraints: [], inputs: [], outputs: [{id:'result',text:'Result'}], criteria: [{id:'check',text:'Check'}] })
 function fixture() {

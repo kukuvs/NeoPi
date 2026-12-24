@@ -144,9 +144,11 @@ test('real registered neopi_read execute is role-bound and confines reads to wor
   const swarmContract=JSON.parse(fs.readFileSync(path.join(agent,'policy','capabilities','roles',id+'.json'),'utf8'))
   assert.deepEqual(swarmContract.tools,['neopi_read','neopi_grep','neopi_find','neopi_ls'])
   const oldCwd=process.cwd();process.chdir(work);t.after(()=>process.chdir(oldCwd))
-  const registered=[];const pi={on(){},registerTool(x){registered.push(x)},registerCommand(){},getActiveTools(){return []},setActiveTools(){}}
+  const events=new Map();const registered=[];const pi={on(k,f){events.set(k,f)},registerTool(x){registered.push(x)},registerCommand(){},getActiveTools(){return []},setActiveTools(){}}
   const {default:neoPiBridge}=await import(bridgeUrl);neoPiBridge(pi)
   const tool=registered.find(x=>x.name==='neopi_read');assert.ok(tool,'read tool must be registered for granted role')
+  await assert.rejects(()=>tool.execute('x',{path:'ok.txt'}),/Missing active dispatch/)
+  events.get('session_start')()
   const response=await tool.execute('x',{path:'ok.txt'})
   assert.deepEqual(response.content,[{type:'text',text:'allowed contents'}])
   assert.equal(response.details.capability,'workspace.read')
@@ -161,6 +163,11 @@ test('real registered neopi_read execute is role-bound and confines reads to wor
     if(target==='sym.txt'&&!fs.existsSync(path.join(work,target)))continue
     await assert.rejects(()=>tool.execute('x',{path:target}))
   }
+  const {listLeases,revokeLease}=await import('../engine/runtime/trust-lease.mjs')
+  const [active]=listLeases(profile)
+  revokeLease(profile,active.id)
+  await assert.rejects(()=>tool.execute('x',{path:'ok.txt'}),/denied/)
+  events.get('session_shutdown')()
   const other=registered;process.env.PI_SUBAGENT_AGENT='legacy-other';process.env.NEOPI_STUDIO_ROLES=JSON.stringify([id,'legacy-other']);fs.writeFileSync(path.join(agent,'agents','legacy-other.md'),'---\nname: legacy-other\n---\nNo tools.');fs.writeFileSync(path.join(profile,'instructions','legacy-other.md'),'')
   const empty=[];neoPiBridge({...pi,registerTool(x){empty.push(x)}});assert.equal(empty.some(x=>x.name==='neopi_read'),false)
   const changed={...payload,grants:[{role:id,capabilities:['workspace.read','context.search']}]}

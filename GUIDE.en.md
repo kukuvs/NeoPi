@@ -44,3 +44,13 @@ For an initial look, extract the ZIP into a new folder. Set `NEOPI_HOME` to a ne
 For a separate update check, use only a backup copy. Stop its sessions, set `NEOPI_HOME` to that copy, and run `node neopi.mjs update` from the newly extracted package. Change to the copy's root and run `node neopi.mjs status` and `node neopi.mjs doctor`. Compare your files with the backup. Stop on conflict. Check rollback only when a previous version is present.
 
 A damaged lock requires verifying that no live process exists before `pi doctor --repair <confirmation>`. Use the value from a fresh plan. After changing PATH, a full terminal restart or a new Windows sign-in may be needed.
+
+## 3.1 RC · Trust and temporary permissions
+
+An upgrade keeps existing individual grants. Unless configured, there is no group consent. Check `pi trust status`, `pi agent list` and `pi doctor`.
+
+Review `pi trust plan balanced reader,writer` or use `verified` instead of the list to inspect eligible built-ins and verified migrated roles. Check every model, operation and data category. Only the owner should confirm with `pi trust apply balanced reader,writer <hash>` using the identical list and confirmation. Each plan replaces the group. To withdraw it, run `pi trust revoke` then `pi trust revoke <hash>`. Individual consents remain independent.
+
+Safe excludes writers and connectors from group plans. Balanced permits previously approved writes to assigned paths. Autonomous and custom accept previously approved connector operations. Only autonomous enables automatic creation of new user- text drafts. Drafts receive no runtime grants. No mode grants arbitrary shell access.
+
+Use `pi trust leases` and `pi trust stop <id>` to block the next operation of an active worker. Completed actions are preserved. Inside Pi see `/trust`, `/trust history` and `/trust explain`. Swarm can use approved alternative roles. Bounded capacity retries require proof that the worker never started.

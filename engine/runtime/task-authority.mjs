@@ -1,0 +1,51 @@
+import {createHash,randomUUID} from 'node:crypto'
+import {resolve,relative,isAbsolute,sep,dirname} from 'node:path'
+import {checkLease,openLease,closeLease,validateLease} from './trust-lease.mjs'
+import {readTrust} from './trust-profile.mjs'
+
+const supported=new Set(['neopi_read','neopi_grep','neopi_find','neopi_ls','neopi_code_search','neopi_git_read','neopi_write','neopi_edit','ctx_execute','ctx_search','neopi_role_memory'])
+function inside(base,file){
+ const rel=relative(base,file)
+ return !isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep)
+}
+// One worker process is one dispatch. No lease material is placed in the
+// prompt, environment, journal or arguments controlled by the model.
+export function taskAuthority({profile,role,scope,tools,connectors,taskName,readerFile}){
+ const operations=[...new Set(tools.filter(k=>supported.has(k)))]
+ for(const [name,target] of connectors)if(tools.includes(name))operations.push({operation:'connector.execute',target})
+ let lease,execution,task
+ function end(){
+   const current=lease
+   lease=undefined
+   if(current)closeLease(profile,current)
+ }
+ function begin(){
+   end()
+   execution=randomUUID()
+   task=createHash('sha256').update(taskName||execution).digest('hex')
+   const trust=readTrust(profile)
+   lease=openLease(profile,{role,task,execution,scope,operations,mode:trust.configured?trust.mode:'balanced',ttlMs:900000})
+ }
+ function validate(){
+   if(!lease)throw Error('Missing active dispatch')
+   const result=validateLease(profile,lease)
+   if(!result.allowed)throw Error('Dispatch authorization ended: '+result.reason)
+ }
+ function guard(name,args={}){
+   if(!lease)throw Error('Missing active dispatch')
+   const connector=connectors.get(name)
+   const operation=connector?'connector.execute':name
+   const target=connector??(name==='ctx_execute'?args.file:args.path)??'.'
+   if(!connector&&typeof target==='string'){
+     const dest=resolve(scope,target)
+     const installation=dirname(profile)
+     if((inside(installation,dest)&&!inside(resolve(profile,'work'),dest))||
+         (inside(dest,installation)&&['neopi_find','neopi_code_search'].includes(name)))
+       throw Error('NeoPi installation is outside the task scope')
+     if(role==='reader'&&name==='neopi_read'&&target!==readerFile)throw Error('Reader file mismatch')
+   }
+   const result=checkLease(profile,lease,{role,task,execution,operation,target})
+   if(!result.allowed)throw Error('Operation denied: '+result.reason)
+ }
+ return {begin,end,validate,guard}
+}

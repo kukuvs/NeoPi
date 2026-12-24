@@ -1,3 +1,4 @@
+import {trustSummary} from './runtime/trust-cli.mjs'
 import {readiness} from './runtime/readiness.mjs'
 import {materialize,roleRoot} from './runtime/generated.mjs'
 import {renderPackages} from './runtime/package-runtime.mjs'
@@ -175,4 +176,4 @@ if(action==='start'||action==='rpc'){
   process.exit(result.status??1)
 }
 assert(['doctor','setup','context','memory'].includes(action),'setup | doctor | start | rpc | context on|off | memory on|off')
-console.log(json({packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))
+console.log(json({trust:trustSummary(local),packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))

@@ -80,3 +80,14 @@ test('unverified package declarations cannot self-assign personal or core origin
  put('package-settings/user-pretender.json',{previousId:'legacy-example',model:'p/m',thinking:'off'})
  assert.throws(()=>trustPlan(root,{mode:'autonomous',roles:['user-pretender']}),/Unverified/)
 })
+test('coordinator group plan covers its actual orchestration receipts',t=>{
+ const {root,put}=fixture(t)
+ put('instructions/coordinator.md','')
+ const opts={mode:'balanced',roles:['coordinator']}
+ const plan=trustPlan(root,opts)
+ assert.ok(plan.proposal.roles[0].categories.includes('tool_data'))
+ applyTrust(root,opts,plan.confirmation)
+ const body=effectivePackage(root,'coordinator').instructions.trim()
+ const req={profile:root,role:'coordinator',provider:'openai',model:'gpt-6.1-sol',instructions:bindInstructions(root,'coordinator',body)}
+ assert.equal(isOutboundAllowed({input:[{type:'function_call_output',output:'done'}]},req).ok,true)
+})

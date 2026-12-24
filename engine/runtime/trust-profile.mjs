@@ -87,13 +87,13 @@ function inventory(profile,only){
  if(only?.some(id=>typeof id!=='string'||!ID.test(id)))throw Error('Invalid role')
  const {config,pins}=defaults(profile)
  let projected
- const projections=id=>id&&!projected?new Map(projectedPackages(profile,[],id).map(p=>[p.previousId,p])):projected??=new Map(projectedPackages(profile).map(p=>[p.previousId,p]))
+ const projections=id=>only&&id&&!projected?new Map(projectedPackages(profile,[],id).map(p=>[p.previousId,p])):projected??=new Map(projectedPackages(profile).map(p=>[p.previousId,p]))
  const ids=new Set(Object.keys(pins))
  if(!only){
   for(const root of [path.join(import.meta.dirname,'..','agents'),path.join(profile,'packages')]){
    if(checkedPath(root,true))for(const ent of fs.readdirSync(root,{withFileTypes:true}))if(ent.isDirectory()&&ID.test(ent.name))ids.add(ent.name)
   }
-  if(checkedPath(path.join(profile,'agents','legacy','manifest.json'),true))for(const p of projections().values())ids.add(p.previousId)
+  if(!checkedPath(path.join(profile,'package-settings','migration.complete'),true)&&checkedPath(path.join(profile,'agents','legacy','manifest.json'),true))for(const p of projections().values())ids.add(p.previousId)
  }
  const grants=read(path.join(profile,'connectors-policy.json'),{grants:[]}).grants??[]
  const result=new Map()
@@ -116,7 +116,7 @@ function inventory(profile,only){
    id==='reader'&&process.env.NEOPI_READER_FILE?['neopi_read']:[]
   const readerFile=id==='reader'&&process.env.NEOPI_READER_FILE?process.env.NEOPI_READER_FILE:null
   if(readerFile&&(!/^[^.:/\\-][^:]*$/u.test(readerFile)||/[\x00-\x1f]/u.test(readerFile)))throw Error('Invalid reader file')
-  const scope={origin,sourceId:source.original?.previousId??id,model:pin.model,thinking:pin.thinking,
+  const scope={origin,description:pkg.description,competencies:pkg.competencies,sourceId:source.original?.previousId??id,model:pin.model,thinking:pin.thinking,
    requested,tools:capabilities,implicitTools,paths,operations:ops,skills:sorted([...pkg.skills.required,...pkg.skills.optional]),
    mcp:sorted([...pkg.mcp.required,...pkg.mcp.optional]),policies:sorted(pkg.policies),knowledge:sorted(pkg.knowledge??[]),
    resources,contextMode:config.contextMode===true&&id==='mini-analyst',readerFile,instructions:hash(editorial(pkg.instructions)),personal:hash(editorial(personal)),
@@ -136,7 +136,7 @@ function readText(file){
 function summarize(d,mode){
  const capabilities=d.capabilities
  const operations=d.operations
- const categories=d.categories.filter(c=>c!=='tool_data'||capabilities.length||operations.length)
+ const categories=d.categories
  return {id:d.id,origin:d.origin,model:d.model,thinking:d.thinking,capabilities,implicitTools:d.implicitTools,readerFile:d.readerFile,paths:capabilities.some(c=>['workspace.write','workspace.edit'].includes(c))?d.paths:[],operations,categories,fingerprint:d.fingerprint}
 }
 function compatible(d,mode){

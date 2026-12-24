@@ -1,3 +1,4 @@
+import {effectivePackage,resourceDigest} from './packages.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -67,12 +68,17 @@ function locked(profile, fn) {
   finally { try { fs.unlinkSync(owner) } catch (e) { if (e.code !== 'ENOENT') throw e }; fs.rmdirSync(lock) }
 }
 function policyHash(profile, role) {
-  const files = ['trust-policy.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`]
+  const files = ['trust-policy.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`,
+    'assignments.json','prompt/policies.json','agents/legacy/permissions.json',
+    `package-grants/${role}.json`,`package-settings/${role}.json`,
+    `packages/${role}/agent.yaml`,`packages/${role}/INSTRUCTIONS.md`]
   const hashes = files.map(name => {
     const file = path.join(profile, ...name.split('/'))
     try { const st = regular(file); if (st.size > 4 * 1024 * 1024) throw Error('Policy too large'); return [name, sha(fs.readFileSync(file))] }
     catch (e) { if (e.code === 'ENOENT') return [name, null]; throw e }
   })
+  const pkg=effectivePackage(profile,role)
+  if(pkg) hashes.push(['package',sha([pkg.instructions,resourceDigest(pkg,profile),pkg.tools,pkg.skills,pkg.mcp,pkg.policies].map(x=>JSON.stringify(x)).join('\n'))])
   return sha(JSON.stringify(hashes))
 }
 function leaseFile(dir, id) { if (!validId(id)) throw Error('Invalid lease id'); return path.join(dir, id + '.json') }
@@ -145,11 +151,11 @@ function refresh(profile, dir, r) {
 function authenticated(dir, lease) {
   if (!lease || !validId(lease.id) || typeof lease.token !== 'string' || !/^[a-f0-9]{64}$/.test(lease.token)) throw Error('Invalid lease')
   const r = readRecord(dir, lease.id), a = Buffer.from(r.tokenHash, 'hex'), b = Buffer.from(sha(lease.token), 'hex')
-  if (a.length !== b.length || !timingSafeEqual(a, b)) throw Error('Invalid lease')
+  if (r.pid !== process.pid || a.length !== b.length || !timingSafeEqual(a, b)) throw Error('Invalid lease')
   return r
 }
 function publicRecord(r) {
-  const { tokenHash, policyHash, ...safe } = r
+  const { tokenHash, policyHash, scope, ...safe } = r
   return safe
 }
 

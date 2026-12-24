@@ -164,6 +164,7 @@ test('reader bridge registers and executes its exact granted connector tool', as
   const pi = { on(name, fn) { events.set(name, fn) }, registerTool(tool) { tools.set(tool.name, tool) }, registerCommand() {}, getActiveTools() { return [] }, setActiveTools() {} }
   const { default: bridge } = await import(bridgeUrl)
   bridge(pi)
+  events.get('session_start')()
   const registered = tools.get(toolName)
   assert.ok(registered)
   const result = await registered.execute('fixture-call', {})

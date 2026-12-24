@@ -101,7 +101,7 @@ if(official){
     localPackage=fs.realpathSync.native(resolve(folder));cliArgs=['update']
   }else if(cmd==='--version')cliArgs=['version']
   else if(cmd==='login'&&!option)cliArgs.push('chatgpt')
-  else if(cmd&&!['start','status','version','agent','pre-update','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
+  else if(cmd&&!['start','status','version','agent','trust','pre-update','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
 }
 const [action='start',arg]=cliArgs
 const requested=process.env.NEOPI_HOME || (fs.existsSync(join(root,'active.json'))?root:join(homedir(),'.neopi'))
@@ -273,6 +273,15 @@ async function main(){
       repairLock(home,cliArgs[2])
     }
   }
+  // Inspection and lease cancellation must also work during a running session.
+  if(action==='trust'&&['leases','stop','history','status','explain',undefined].includes(arg)){
+    const state=read(selection)
+    assert.equal(state.profileSchema,1)
+    assert(fs.realpathSync.native(profile)===profile,'Unsafe profile')
+    const {trustCLI}=await import(pathToFileURL(join(verify(state.current),'runtime','trust-cli.mjs')))
+    console.log(json(trustCLI(profile,cliArgs.slice(1))))
+    return
+  }
   const release=acquire(home,action)
   let staging
   try{
@@ -306,6 +315,12 @@ async function main(){
         const {runPersonalHistory}=await import(pathToFileURL(join(engine,'personal-history.mjs')))
         await runPersonalHistory({action:verb,profile,query:value,sessionId:value})
       }else throw Error('Expected archive history list|search <query>|read <id> or archive memory search <query>')
+      return
+    }
+    if(action==='trust'){
+      assert(fs.realpathSync.native(profile)===profile,'Unsafe profile')
+      const {trustCLI}=await import(pathToFileURL(join(verify(state.current),'runtime','trust-cli.mjs')))
+      console.log(json(trustCLI(profile,cliArgs.slice(1))))
       return
     }
     if(action==='version'){

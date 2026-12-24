@@ -1,3 +1,4 @@
+import {taskAuthority} from './runtime/task-authority.mjs'
 import {connectorToolName} from './runtime/connectors.mjs'
 import {compact} from './core/resolve.mjs'
 import {roleRoot} from './runtime/generated.mjs'
@@ -28,6 +29,14 @@ export default function neoPiBridge(pi:any){
   if(lead){registerStudio(pi,agentDir);registerPolicies(pi,()=>lastPolicyView)}
   const coordinatorTools=['neopi_policy','neopi_capability_lens','neopi_capability_preflight','neopi_todo','neopi_doc_text_inspect','agent_catalog','task_graph','team_execute','team_status','team_review','team_finish','team_create','neopi_studio','subagent_kill','pi_admin','neopi_packages']
   let connectorTools:string[]=[]
+  const targets=new Map<string,string>()
+  let authority:any
+  const guarded=lead?pi:{registerTool(tool:any){
+    pi.registerTool({...tool,async execute(...args:any[]){
+      authority.guard(tool.name,args[1])
+      return tool.execute(...args)
+    }})
+  }}
   const operationTypes=new Map<string,string>()
   if(lead)pi.on('session_start',()=>{
     pi.setActiveTools(pi.getActiveTools().filter((name:string)=>coordinatorTools.includes(name)||connectorTools.includes(name)))
@@ -48,7 +57,7 @@ export default function neoPiBridge(pi:any){
   if(role==='reader'&&process.env.NEOPI_READER_FILE){
     const definition=JSON.parse(readFileSync(join(roleRoot(agentDir),'policy','capabilities','roles','reader.json'),'utf8'))
     if(!definition.tools.includes('neopi_read'))throw Error('Missing reader capability')
-    registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
+    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
   }
   const capabilityMap:Record<string,string>={neopi_read:'workspace.read',neopi_grep:'workspace.grep',neopi_find:'workspace.find',neopi_ls:'workspace.list',neopi_write:'workspace.write',neopi_edit:'workspace.edit',neopi_code_search:'code.search',neopi_git_read:'git.read',neopi_role_memory:'memory.role.read',ctx_search:'context.search'}
   const capIds=(role==='reader'&&process.env.NEOPI_READER_FILE?packageTools.filter(x=>x!=='neopi_read'):packageTools).map(x=>capabilityMap[x]).filter(Boolean)
@@ -57,15 +66,24 @@ export default function neoPiBridge(pi:any){
     const access=existsSync(accessFile)?JSON.parse(readFileSync(accessFile,'utf8')):legacyRoleAccess(agentDir,role)
     const assigned=access.paths
     const installed=['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','memory.role.read']
-    registerCapabilities(pi,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:access.requests,installed,policy:capIds,approved:access.capabilities,assignedPaths:assigned})
+    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:access.requests,installed,policy:capIds,approved:access.capabilities,assignedPaths:assigned})
   }
   const connectorPolicyFile=join(profileRoot(),'connectors-policy.json')
   if(existsSync(connectorPolicyFile)){
     const connectorPolicy=JSON.parse(readFileSync(connectorPolicyFile,'utf8'))
     if(connectorPolicy?.schemaVersion!==1||!Array.isArray(connectorPolicy.grants))throw Error('Invalid local connector policy')
     const connectorEngine=createConnectorEngine({role,grants:connectorPolicy.grants,policyFile:connectorPolicyFile})
-    connectorTools=registerConnectorTools(pi,connectorEngine)
-    for(const entry of connectorEngine.list())operationTypes.set(connectorToolName(entry.operationHash),entry.connector)
+    connectorTools=registerConnectorTools(guarded,connectorEngine)
+    for(const entry of connectorEngine.list()){
+      const name=connectorToolName(entry.operationHash)
+      operationTypes.set(name,entry.connector)
+      targets.set(name,entry.id)
+    }
+  }
+  if(!lead){
+    authority=taskAuthority({profile:profileRoot(),scope:process.env.NEOPI_WORK,role,tools:packageTools,connectors:targets,taskName:process.env.PI_SUBAGENT_NAME,readerFile:process.env.NEOPI_READER_FILE})
+    pi.on('session_shutdown',()=>authority.end())
+    process.once('exit',()=>{try{authority.end()}catch{}})
   }
   const addition=personal?'\n[Personal instructions within role policy]\n'+personal:''
   installMemory(pi,memoryBinding())
@@ -73,7 +91,7 @@ export default function neoPiBridge(pi:any){
   const presented=new Set<string>()
   let context:any, sessionInstructions=""
   let bound=bindInstructions(profileRoot(),role,body+addition)
-  pi.on('session_start',()=>{previous='';lastTool='';lastOperation='';sessionInstructions=''})
+  pi.on('session_start',()=>{authority?.begin();previous='';lastTool='';lastOperation='';sessionInstructions=''})
 
   pi.on('input',(e:any)=>{if(lead&&e.source!=='extension')current=contract(e.text);return {action:'continue'}})
   pi.on('before_agent_start',(e:any)=>{
@@ -96,12 +114,19 @@ export default function neoPiBridge(pi:any){
   })
   const outboundGuard=(e:any,ctx:any)=>{
     if(bound!==bindInstructions(profileRoot(),role,body+addition))throw Error('Policy changed. Review /permissions before continuing.')
+    authority?.validate()
     const payload=withSessionInstructions(e.payload,sessionInstructions)
     return assertOutboundAllowed(payload,{profile:profileRoot(),role,instructions:bound,provider:ctx.model?.provider,model:ctx.model?.id})
   }
   ;(outboundGuard as any)[Symbol.for('neopi.outbound.guard.v1')]=true
   pi.on('before_provider_request',outboundGuard)
   pi.on('tool_call',(e:any,ctx:any)=>{
+    if(!lead){
+      try{
+        if(['ctx_execute','ctx_search'].includes(e.toolName))authority.guard(e.toolName,e.input)
+        else authority.validate()
+      }catch{return {block:true,reason:'Dispatch authorization denied or expired. Check /trust.'}}
+    }
     const q=e.input.request??e.input
     lastTool=e.toolName
     lastOperation=operationTypes.get(e.toolName)??String(q.action??q.operation??e.toolName).slice(0,100)

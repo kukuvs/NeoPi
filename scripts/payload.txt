@@ -86,6 +86,7 @@ engine/extensions/neopi-ui/index.ts
 engine/extensions/neopi-ui/panel.ts
 engine/extensions/neopi-ui/swarm.ts
 engine/extensions/neopi-ui/task-activity.mjs
+engine/extensions/neopi-ui/trust-view.mjs
 engine/extensions/neopi-ui/widget-filter.mjs
 engine/extensions/neopi-utilities.ts
 engine/extensions/neopi-welcome.ts
@@ -124,6 +125,11 @@ engine/runtime/print.mjs
 engine/runtime/readiness.mjs
 engine/runtime/reviewer.mjs
 engine/runtime/studio.mjs
+engine/runtime/task-authority.mjs
+engine/runtime/text-drafts.mjs
+engine/runtime/trust-cli.mjs
+engine/runtime/trust-lease.mjs
+engine/runtime/trust-profile.mjs
 engine/runtime/verification.mjs
 engine/selective.ts
 engine/smoke.mjs
@@ -290,6 +296,7 @@ engine/swarm/src/task-graph/planning-adapter.ts
 engine/swarm/src/task-graph/planning.ts
 engine/swarm/src/task-graph/presentation.ts
 engine/swarm/src/task-graph/receipt-reconciliation.ts
+engine/swarm/src/task-graph/recovery-policy.ts
 engine/swarm/src/task-graph/scheduler.ts
 engine/swarm/src/task-graph/schema.ts
 engine/swarm/src/task-graph/swarm-preflight.ts

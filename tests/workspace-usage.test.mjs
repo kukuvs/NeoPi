@@ -38,6 +38,10 @@ test('usage exposes count/depth truncation and access gaps',t=>{
   for(let i=0;i<205;i++)fs.writeFileSync(path.join(root,`file${i}`),'x')
   const capped=find({usage:true});assert.equal(capped.scanned,200);assert.equal(capped.truncated,true)
   const missing=find({path:'missing',usage:true});assert.equal(missing.accessGaps,1);assert.equal(missing.truncated,true)
+  const nested=fixture(t),deep=path.join(nested.root,'a','b','c','d','e','f')
+  fs.mkdirSync(deep,{recursive:true});fs.writeFileSync(path.join(deep,'unvisited'),'123')
+  const depth=nested.find({usage:true});assert.equal(depth.truncated,true);assert.equal(depth.totalBytes,0)
+  assert.ok(depth.unmeasuredDirectories>0)
 })
 test('registered list and find expose the optional boolean schema',()=>{
   const tools=new Map(), caps=['workspace.list','workspace.find']

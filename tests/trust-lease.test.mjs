@@ -71,3 +71,13 @@ test('expired leases and redirected workspace paths fail closed', t => {
   catch (e) { if (['EPERM', 'EACCES'].includes(e.code)) return; throw e }
   assert.equal(checkLease(profile, active, { operation: 'neopi_read', target: 'link/file' }).allowed, false)
 })
+test('active dispatch loses access when local authorizations change', t => {
+  const {profile, open}=fixture(t)
+  for(const name of ['package-grants/reader.json','package-settings/reader.json','assignments.json','prompt/policies.json']){
+    const lease=open(['neopi_read'])
+    fs.mkdirSync(path.dirname(path.join(profile,name)),{recursive:true})
+    fs.writeFileSync(path.join(profile,name),'{}')
+    assert.equal(validateLease(profile,lease).reason,'policy-changed')
+    assert.equal(checkLease(profile,lease,{operation:'neopi_read',target:'a'}).allowed,false)
+  }
+})
