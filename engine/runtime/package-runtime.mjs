@@ -119,7 +119,7 @@ export function renderPackages(profile,output,config,defaults,grants,{onceRole}=
   write('policy/capabilities/roles/'+id+'.json',{schemaVersion:1,name:id,purpose,competencies:p.competencies.length?p.competencies:[purpose],taskTypes:[purpose],
    defaultModel:model,defaultThinking:thinking,allowedModels:[model],tools:actual,extensions,mcp:{servers:[],operations:{}},
    authority:{environmentProfiles:['local'],shell:ops.shell},restrictions:[scope],completionCriteria:['Return evidence, result and limitations to the coordinator.'],fallbackRoles:[],
-   lens:{readOnly:!writable&&ops.shell==='none',writeScope:writable?'explicit-work-paths':'none'}})
+   lens:{readOnly:!writable&&ops.shell==='none',writeScope:writable?'task-lease':'none'}})
   write('access-'+id+'.json',{requests:capabilities,capabilities,paths})
   pins[id]={model,thinking}
  }

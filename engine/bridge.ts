@@ -72,7 +72,7 @@ export default function neoPiBridge(pi:any){
     const test=slot?.path?.endsWith('.test.mjs')
     const once=slot?{
       path:slot.path,only:!access.capabilities.includes("workspace.write"),
-      description:' Single assigned new file '+slot.path+(test?' must define synchronous test() returning true in isolated QuickJS, no imports, exports or host APIs.':''),
+      description:' Include the returned sha256, verified byte count and a concise copy of the generated code in your result for independent review. Single assigned new file '+slot.path+(test?' must define synchronous test() returning true in isolated QuickJS, no imports, exports or host APIs.':''),
       async run({path,content}:any){
         if(test)await checkScript(content)
         authority.validate()

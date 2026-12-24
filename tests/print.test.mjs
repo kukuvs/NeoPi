@@ -66,3 +66,15 @@ test('a refused finish with live work never returns stale assistant text',()=>{
  next({...tool('task_graph',{denied:'open_work',active:1,unresolved:[1],unresolvedMore:0,pendingChecks:false}),isError:true})
  assert.equal(next(end),undefined)
 })
+test('idle held queue after read-only inspection is terminal unless dispatch rearmed',()=>{
+ for(const rearm of [true,false]){
+  const next=printState()
+  next(tool('team_execute',{scheduled:true}))
+  next(tool('team_status',{complete:false,active:0,unresolved:[],unresolvedMore:0,pendingChecks:false,swarm:{held:1,scheduled:0,active:0,ready:0,waiting:0}}))
+  next({type:'tool_execution_start',toolName:'task_graph',args:{request:{action:rearm?'schedule':'get'}}})
+  next(tool('task_graph',{}))
+  next({...tool('team_finish',{}),isError:true})
+  if(rearm)assert.equal(next(end),undefined)
+  else assert.match(next(end).error,/held tasks/)
+ }
+})

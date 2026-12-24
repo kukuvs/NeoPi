@@ -115,13 +115,18 @@ export function writeOnce({profile,role,root,path:relative,content}){
   const used=file+'.used-'+randomUUID()
   try{fs.renameSync(file,used)}catch{fail()}
   try{
-    const fd=fs.openSync(dest,'wx',0o600)
+    const fd=fs.openSync(dest,'wx+',0o600)
     try{
       const stat=fs.fstatSync(fd)
       if(!stat.isFile()||stat.nlink!==1||fs.realpathSync.native(dest)!==dest)fail()
-      fs.writeFileSync(fd,content,'utf8')
+      const bytes=Buffer.from(content,'utf8')
+      fs.writeFileSync(fd,bytes)
+      fs.fsyncSync(fd)
+      const actual=Buffer.alloc(bytes.length)
+      if(fs.readSync(fd,actual,0,bytes.length,0)!==bytes.length||!actual.equals(bytes)||
+          fs.fstatSync(fd).size!==bytes.length||fs.realpathSync.native(dest)!==dest)fail()
+      return {written:true,path:relative,sha256:digest(actual),bytes:actual.length,verified:true}
     }finally{fs.closeSync(fd)}
   }catch{throw Error('One-shot file creation failed')}
   finally{try{fs.unlinkSync(used)}catch{}}
-  return {written:true,path:relative}
 }

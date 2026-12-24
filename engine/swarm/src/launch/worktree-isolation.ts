@@ -1,11 +1,12 @@
 import {roleRoot} from '../../../runtime/generated.mjs'
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { getAgentConfigDir, parseAgentDefinition } from "../agents/definitions.ts";
 import { loadCapabilityContract } from "../capabilities/contracts.ts";
+import { assertCapabilityDefinition } from "./capability-binding.ts";
 
 export type SubagentIsolation = "worktree";
 
@@ -24,7 +25,38 @@ const DIRECT_WRITER_AGENTS = new Set(["coder-direct", "coder-direct-deep", "exec
 
 export type WriterProfileKind = "worktree" | "direct";
 
+// NeoPi lists only the roles materialized by its launcher. Resolve these
+// against the same pinned, global definition used for the launch binding.
+function managedContract(agent: string | undefined) {
+	if (!agent || !process.env.NEOPI_STUDIO_ROLES) return undefined;
+	let roles: unknown;
+	try { roles = JSON.parse(process.env.NEOPI_STUDIO_ROLES); } catch { throw new Error("Invalid NeoPi role registry"); }
+	if (!Array.isArray(roles) || roles.some(role => typeof role !== "string")) throw new Error("Invalid NeoPi role registry");
+	if (!roles.includes(agent)) return undefined;
+	if (!process.env.PI_CODING_AGENT_DIR) throw new Error("Missing NeoPi agent configuration");
+	const root = roleRoot(getAgentConfigDir());
+	const { contract } = loadCapabilityContract(root, agent);
+	const file = join(root, "agents", `${agent}.md`);
+	const stat = lstatSync(file);
+	if (!stat.isFile() || stat.nlink !== 1 || realpathSync.native(file) !== file) throw new Error("Unsafe NeoPi role definition");
+	const definition = parseAgentDefinition(file, "global", root);
+	if (!definition || definition.name !== agent) throw new Error("Invalid NeoPi role definition");
+	assertCapabilityDefinition(contract, definition);
+	return { contract, definition };
+}
+
 export function resolveWriterProfileKind(agent: string | undefined): WriterProfileKind | undefined {
+	const managed = managedContract(agent);
+	if (managed && managed.contract.authority.shell === "none" &&
+		!managed.contract.tools.some(tool => ["bash", "powershell", "shell", "cmd"].includes(tool))) {
+		const { readOnly, writeScope } = managed.contract.lens;
+		const writeTools = managed.contract.tools.some(tool => ["write", "edit", "neopi_write", "neopi_edit"].includes(tool));
+		if ((readOnly && writeScope !== "none") || (writeTools && (readOnly || writeScope !== "task-lease")) ||
+			(!readOnly && writeScope !== "task-lease")) throw new Error("Inconsistent NeoPi write scope");
+		if (readOnly) return undefined;
+		return managed.definition.isolation === "worktree" ? "worktree" : "direct";
+	}
+	// Keep the upstream defaults for roles outside the managed registry.
 	if (DEFAULT_WORKTREE_AGENTS.has(agent ?? "")) return "worktree";
 	if (DIRECT_WRITER_AGENTS.has(agent ?? "")) return "direct";
 	if (!agent) return undefined;

@@ -11,11 +11,15 @@ function settledAssessment(data){
   return !swarm||!['active','unsettled','ready','waiting'].some(key=>typeof swarm[key]==='number'&&swarm[key]>0)
 }
 export function printState(){
-  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment
+  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false
   return event=>{
     if(event.type==='response' && event.id==='print' && !event.success)return {error:'Prompt rejected'}
     // Any new tool activity can be a recovery or automatic continuation.
     if(event.type==='agent_start'||event.type==='tool_execution_start')idleAssessment=undefined
+    if(event.type==='tool_execution_start'){
+      const read=event.toolName==='task_graph'&&['status','get','list','history','describe','receipts','assess'].includes(event.args?.request?.action)
+      if(!read&&!['team_finish','team_status','agent_catalog'].includes(event.toolName))held=false
+    }
     if(event.type==='message_end'&&event.message?.role==='assistant'){
       if(['error','aborted'].includes(event.message.stopReason))failed=true
       const value=event.message.content?.filter(x=>x.type==='text').map(x=>x.text).join('\n')
@@ -35,6 +39,7 @@ export function printState(){
       }
       const denied=['team_finish','task_graph'].includes(event.toolName)&&data?.denied==='open_work'
       const status=!event.isError&&['team_status','task_graph'].includes(event.toolName)&&typeof data?.complete==='boolean'
+      if(status)held=settledAssessment(data)&&data.swarm?.held>0&&data.swarm.scheduled===0
       if(denied||status&&data.active>0)scheduled=true
       if((denied||scheduled&&status)&&settledAssessment(data)){
         idleAssessment=denied?'finish_denied':'status_settled'
@@ -46,6 +51,7 @@ export function printState(){
     if(terminal)return {text:summary||text}
     // agent_end follows the settle/continuation decision. Do not treat a
     // refused finish or a settled worker as an accepted final result.
+    if(scheduled&&held)return {error:'NeoPi stopped with held tasks and no runnable workers. Inspect the launch failure before retrying.'}
     if(idleAssessment)return {error:idleAssessment==='finish_denied'
       ?'NeoPi stopped with an unfinished objective after finish was refused'
       :'NeoPi stopped after worker settlement without a recorded final outcome'}
