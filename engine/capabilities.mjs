@@ -50,6 +50,69 @@ function safeTarget(root,rel,{mustExist=false,allowRoot=false}={}) {
   if(mustExist){const st=fs.lstatSync(candidate);if(!st.isFile()||st.nlink!==1||st.size>32768||fs.realpathSync(candidate)!==candidate)throw Error('Unsafe workspace file')}
   return candidate
 }
+
+// Metadata only. Directory sizes are sums of the files actually visited.
+// Never open file contents or follow links while walking.
+const privateUsageName=name=>name.startsWith('.')||name.includes(':')||
+  /(?:^|[._-])(?:auth|credentials?|secrets?|tokens?|passwords?|private[-_]?key)(?:[._-]|$)/i.test(name)||
+  /^(?:id_(?:rsa|dsa|ecdsa|ed25519)|authorized_keys|known_hosts)(?:\.|$)/i.test(name)||
+  /\.(?:pem|key|p12|pfx|kdbx|jks|env)$/i.test(name)
+function workspaceUsage(root,rel,recursive){
+  if(typeof rel!=='string'||!rel||rel.length>512||/[\0:\r\n]/.test(rel)||path.isAbsolute(rel)||
+    rel.split(/[\\/]/).some(part=>part==='..'||(part!=='.'&&privateUsageName(part))))throw Error('Unsafe usage path')
+  const base=checkedRoot(root), start=safeTarget(base,rel,{allowRoot:true})
+  const result={usage:true,basis:'logical-bytes',totalBytes:0,files:0,directories:0,scanned:0,
+    truncated:false,accessGaps:0,skipped:0,unmeasuredDirectories:0,largest:[]}
+  const entries=[]
+  const scan=(dir,depth)=>{
+    let bytes=0,partial=false,handle
+    const snapshot={totalBytes:result.totalBytes,files:result.files,directories:result.directories,
+      unmeasuredDirectories:result.unmeasuredDirectories,entries:entries.length}
+    try{
+      const st=fs.lstatSync(dir)
+      if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync.native(dir)!==dir)throw Error('Unsafe directory')
+      handle=fs.opendirSync(dir)
+      for(;;){
+        const ent=handle.readSync()
+        if(!ent)break
+        if(result.scanned>=200){result.truncated=true;partial=true;break}
+        result.scanned++
+        if(privateUsageName(ent.name)||ent.isSymbolicLink()){result.skipped++;continue}
+        const f=path.join(dir,ent.name)
+        let st
+        try{
+          st=fs.lstatSync(f)
+          if(st.isSymbolicLink()||fs.realpathSync.native(f)!==f||(!st.isDirectory()&&(!st.isFile()||st.nlink!==1))){result.skipped++;continue}
+        }catch{result.accessGaps++;partial=true;continue}
+        const name=path.relative(base,f)
+        if(st.isFile()){
+          result.files++;result.totalBytes+=st.size;bytes+=st.size
+          entries.push({path:name,type:'file',bytes:st.size})
+        }else{
+          result.directories++
+          if(!recursive){result.unmeasuredDirectories++;continue}
+          if(depth>=4){result.truncated=true;result.unmeasuredDirectories++;partial=true;continue}
+          const child=scan(f,depth+1)
+          bytes+=child.bytes;partial ||= child.partial
+          entries.push({path:name,type:'directory',bytes:child.bytes,...(child.partial?{partial:true}:{})})
+        }
+      }
+      // Discard the result if the directory was redirected during traversal.
+      let unchanged=false
+      try{unchanged=fs.realpathSync.native(dir)===dir}catch{}
+      if(!unchanged){
+        result.totalBytes=snapshot.totalBytes;result.files=snapshot.files;result.directories=snapshot.directories
+        result.unmeasuredDirectories=snapshot.unmeasuredDirectories;entries.length=snapshot.entries;bytes=0
+        throw Error('Unsafe directory')
+      }
+    }catch{result.accessGaps++;result.truncated=true;partial=true}
+    finally{if(handle)try{handle.closeSync()}catch{}}
+    return {bytes,partial}
+  }
+  scan(start,0)
+  result.largest=entries.sort((a,b)=>b.bytes-a.bytes||a.path.localeCompare(b.path)).slice(0,10)
+  return result
+}
 // Adapters receive only the selected work root; no adapter invokes a process.
 export function createCapabilityAdapter(id,root,options={}) {
   if(!byId.has(id)||byId.get(id).status==='blocked')throw Error('Capability adapter unavailable')
@@ -59,7 +122,7 @@ export function createCapabilityAdapter(id,root,options={}) {
   if(id==='workspace.grep')return ({path:p,query})=>{if(typeof query!=='string'||!query||query.length>200)throw Error('Invalid query');return fs.readFileSync(safeTarget(root,p,{mustExist:true}),'utf8').split(/\r?\n/).flatMap((text,i)=>text.includes(query)?[{line:i+1,text:text.slice(0,500)}]:[]).slice(0,100)}
   if(id==='memory.role.read')return async ()=>{const {memoryDir,role,session}=options;if(!memoryDir||!role||!session)throw Error('Role scoped memory unavailable');const {openBank}=await import('./runtime/bank.mjs');const project=createHash('sha256').update(checkedRoot(root)).digest('hex'),ctx={profile:'studio',project,role,branch:'owner',session};const db=openBank(memoryDir);try{return db.list(ctx).filter(x=>x.scope==='agent'||x.scope==='failure').slice(-30).map(({scope,text,keys,createdAt})=>({scope,text,keys,createdAt}))}finally{db.close()}}
   if(id==='code.search')return ({path:p='.'}={})=>{const start=safeTarget(root,p,{allowRoot:true}),out=[],decl=/\b(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const|let|var)\s+([A-Za-z_$][\w$]*)/g;function walk(dir,depth){if(depth>4||out.length>=200)return;for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.name.startsWith('.')||ent.isSymbolicLink())continue;const f=path.join(dir,ent.name);if(ent.isDirectory())walk(f,depth+1);else if(ent.isFile()&&/\.(?:[cm]?[jt]sx?|py|rs|go)$/.test(ent.name)){const st=fs.lstatSync(f);if(st.size>65536)continue;const source=fs.readFileSync(f,'utf8');for(const m of source.matchAll(decl))out.push({file:path.relative(checkedRoot(root),f),symbol:m[1],line:source.slice(0,m.index).split(/\r?\n/).length});if(out.length>=200)return}}}walk(start,0);return out}
-  if(id==='workspace.list'||id==='workspace.find')return ({path:p='.'}={})=>{const start=safeTarget(root,p,{allowRoot:true}),out=[];function walk(dir,depth){if(depth>4||out.length>=200)return;for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.name.startsWith('.')||ent.isSymbolicLink())continue;const f=path.join(dir,ent.name);if(ent.isDirectory()){if(id!=='workspace.list')walk(f,depth+1);else out.push({name:ent.name,type:'directory'})}else if(ent.isFile())out.push(id==='workspace.list'?{name:ent.name,type:'file'}:path.relative(checkedRoot(root),f))}}walk(start,0);return out.slice(0,200)}
+  if(id==='workspace.list'||id==='workspace.find')return ({path:p='.',usage}={})=>{if(usage!==undefined&&typeof usage!=='boolean')throw Error('Invalid usage mode');if(usage)return workspaceUsage(root,p,id==='workspace.find');const start=safeTarget(root,p,{allowRoot:true}),out=[];function walk(dir,depth){if(depth>4||out.length>=200)return;for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.name.startsWith('.')||ent.isSymbolicLink())continue;const f=path.join(dir,ent.name);if(ent.isDirectory()){if(id!=='workspace.list')walk(f,depth+1);else out.push({name:ent.name,type:'directory'})}else if(ent.isFile())out.push(id==='workspace.list'?{name:ent.name,type:'file'}:path.relative(checkedRoot(root),f))}}walk(start,0);return out.slice(0,200)}
   if(id==='git.read')return ()=>({status:'missing',reason:'Read-only git adapter not registered'})
   return ()=>({status:'missing',reason:'Adapter not implemented'})
 }
@@ -68,7 +131,7 @@ const toolNames={'workspace.read':'neopi_read','workspace.grep':'neopi_grep','wo
 const schemas={
  'workspace.read':{properties:{path:{type:'string',minLength:1,maxLength:512}},required:['path']},
  'workspace.grep':{properties:{path:{type:'string',minLength:1,maxLength:512},query:{type:'string',minLength:1,maxLength:200}},required:['path','query']},
- 'workspace.find':{properties:{path:{type:'string',maxLength:512}}},'workspace.list':{properties:{path:{type:'string',maxLength:512}}},
+ 'workspace.find':{properties:{path:{type:'string',maxLength:512},usage:{type:'boolean'}}},'workspace.list':{properties:{path:{type:'string',maxLength:512},usage:{type:'boolean'}}},
  'workspace.write':{properties:{path:{type:'string',minLength:1,maxLength:512},content:{type:'string',maxLength:65536}},required:['path','content']},
  'workspace.edit':{properties:{path:{type:'string',minLength:1,maxLength:512},find:{type:'string',minLength:1,maxLength:4096},replace:{type:'string',maxLength:8192}},required:['path','find','replace']},
  'code.search':{properties:{path:{type:'string',maxLength:512}}},'git.read':{properties:{action:{type:'string',enum:['status','diff']}}},
