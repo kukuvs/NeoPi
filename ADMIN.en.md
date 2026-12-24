@@ -83,7 +83,7 @@ Run `pi trust workspace revoke <absolute-directory>` to preview and repeat with 
 
 ## Isolated checks in Autonomous (3.3 RC)
 
-Approve a workspace and tool data for the selected roles first. Replace `<dir>` with its absolute path. Review the plan before applying its hash. Applying replaces the complete list for that exact directory only. Child directories do not inherit execution permissions. The final two commands preview and apply revocation.
+Approve a workspace and tool data for the selected roles first. Replace `<dir>` with its absolute path. Review the plan before applying its hash. Applying replaces the list for that directory. **Child directories inherit execution permissions** within the trusted workspace. The nearest matching directory wins. Revoking a nested grant can restore an applicable parent grant. The final two commands preview and apply revocation.
 
 ```text
 pi trust exec plan <dir> coordinator,writer js-test
