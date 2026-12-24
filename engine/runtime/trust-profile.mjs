@@ -183,3 +183,13 @@ export function trustStatus(profile,role,provider,model){
   return {allowed:true,reason:'trust_bound',contract:entry,descriptor:current}
  }catch{return {allowed:false,reason:'invalid_trust'}}
 }
+// Validate the full approved inventory in one pass for owner-reviewed workspace plans.
+export function trustedInventory(profile){
+ const policy=readTrust(profile)
+ if(!policy.configured)return []
+ const all=inventory(profile)
+ return policy.roles.flatMap(entry=>{
+  const current=all.get(entry.id)
+  return current&&compatible(current,policy.mode)&&hash(entry)===hash(summarize(current,policy.mode))?[current]:[]
+ })
+}

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { profileInstructions } from './profile.mjs'
 import { instructions } from './runtime/studio.mjs'
 import {effectivePackage,resourceDigest} from './runtime/packages.mjs'
+import {persistentAccess} from './runtime/persistent.mjs'
 import {trustStatus} from './runtime/trust-profile.mjs'
 
 import {memoryEditorPrompt} from './runtime/memory-prompt.mjs'
@@ -124,7 +125,11 @@ export function isOutboundAllowed(payload, { profile, role, instructions, provid
     }
     const normalize=s=>String(s).replaceAll('\r\n','\n').split('\n').map(x=>x.trimEnd()).filter(x=>x.trim()).join('\n').trim()
     if(normalize(instructions)!==normalize(expected))return {ok:false,reason:'no_consent'}
-    if(!trust.contract.categories.includes('tool_data')&&hasToolData(payload))return {ok:false,reason:'data_boundary'}
+    if(!trust.contract.categories.includes('tool_data')&&hasToolData(payload)){
+      const {PI_SUBAGENT_AGENT:worker,NEOPI_WORK:work,NEOPI_LAUNCH_CWD:launch,NEOPI_PROFILE_DIR:local}=process.env
+      if(process.env.NEOPI_ONCE_TOKEN||process.env.NEOPI_READER_FILE||!work||worker!==role||profile!==local||work!==launch||work!==process.cwd()||
+         !persistentAccess(profile,work,role)?.toolData)return {ok:false,reason:'data_boundary'}
+    }
     return {ok:true}
   } catch { return { ok:false, reason:'invalid_policy' } }
 }

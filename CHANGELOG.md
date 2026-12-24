@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0-rc.1
+
+- Approve project tools once for verified Autonomous workers with `pi trust workspace`. Review the local plan before applying.
+- Swarm checks the selected project during discovery, dispatch and tool use. Revocation invalidates existing leases.
+- Code tools create new files exclusively and require a matching prior read for edits. Shell, SSH and MCP still require separate approval.
+
 ## 2.5.2
 
 ### Swarm worker permissions

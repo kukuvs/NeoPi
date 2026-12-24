@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
 import {createConnectorEngine,registerConnectorTools} from './runtime/connectors.mjs'
+import {codeWorkspace} from './runtime/code-workspace.mjs'
 
 // This is the single allowlisted capability vocabulary. A capability only
 // becomes effective when every input to the intersection contains its ID.
@@ -232,20 +233,37 @@ const schemas={
  'code.search':{properties:{path:{type:'string',maxLength:512}}},'git.read':{properties:{action:{type:'string',enum:['status','diff']}}},
  'memory.role.read':{properties:{}},
 }
-export function registerCapabilities(pi,{role,workRoot,memoryDir,session,requested=[],installed=[],policy=[],approved=[],assignedPaths=[],once}={}) {
+export function registerCapabilities(pi,{role,workRoot,memoryDir,session,requested=[],installed=[],policy=[],approved=[],assignedPaths=[],once,persistent=[]}={}) {
  const effective=new Set(effectiveCapabilities({requested,installed,policy,approved})),names=[]
+ const persistentCaps=new Set(Array.isArray(persistent)?persistent:[])
+ const code=persistentCaps.size?codeWorkspace(workRoot):null
  for(const id of effective){if(!toolNames[id]||!schemas[id])continue
+  if(once?.only&&id==='workspace.edit')continue
   const adapter=createCapabilityAdapter(id,workRoot,{memoryDir,role,session}),write=id==='workspace.write'||id==='workspace.edit'
   const paths=new Set((Array.isArray(assignedPaths)?assignedPaths:[]).filter(p=>
     typeof p==='string'&&p.length>0&&p.length<=512&&!/[\0:\r\n]/.test(p)&&
     !path.isAbsolute(p)&&!path.win32.isAbsolute(p)&&!p.split(/[\\/]/).some(part=>part==='..'||(part!=='.'&&privateUsageName(part)))))
   const singleWrite=id==='workspace.write'&&once
   if(singleWrite&&once.only)paths.clear()
-  const singleReader=role==='reader'&&id==='workspace.read'
+  const singleReader=role==='reader'&&id==='workspace.read'&&!persistentCaps.has(id)
   if(singleReader&&paths.size!==1)continue
   const schema=singleReader?{properties:{path:{type:'string',enum:[...paths]}},required:['path']}:schemas[id]
-  pi.registerTool({name:toolNames[id],label:byId.get(id).description,description:`Role ${role} capability ${id}. Use relative workspace paths only. Access is bounded to the assigned workspace.`+(singleWrite?once.description:""),parameters:{type:'object',...schema,additionalProperties:false},async execute(_callId,args){if((write||role==='reader'&&id==='workspace.read')&&!paths.has(args.path)&&!(singleWrite&&args.path===once.path))throw Error('Path was not explicitly assigned by the owner');let result
-    try{result=singleWrite&&args.path===once.path?await once.run(args):await adapter(args)}catch(error){
+  pi.registerTool({name:toolNames[id],label:byId.get(id).description,description:`Role ${role} capability ${id}. Use relative workspace paths only. Access is bounded to the assigned workspace.`+(singleWrite?once.description:"")+(persistentCaps.has(id)&&id==='workspace.edit'?' Read the original file before editing.':''),parameters:{type:'object',...schema,additionalProperties:false},async execute(_callId,args){
+    const workspaceWrite=persistentCaps.has(id)&&(!paths.size||paths.has(args.path))
+    if(singleWrite&&once.only&&args.path!==once.path||
+      (write||role==='reader'&&id==='workspace.read')&&!paths.has(args.path)&&!workspaceWrite&&!(singleWrite&&args.path===once.path))throw Error('Path was not explicitly assigned by the owner')
+    let result
+    try{
+      if(singleWrite&&args.path===once.path)result=await once.run(args)
+      else if(code&&persistentCaps.has(id)&&id==='workspace.write')result=code.write(args.path,args.content)
+      else if(code&&persistentCaps.has(id)&&id==='workspace.edit')result=code.edit(args.path,args.find,args.replace)
+      else{
+        // Search results must not expose a credential embedded in source.
+        if(code&&id==='workspace.grep')code.inspect(await createCapabilityAdapter('workspace.read',workRoot)({path:args.path}))
+        result=await adapter(args)
+        if(code&&id==='workspace.read')code.observe(args.path,result)
+      }
+    }catch(error){
       const failure=toolFileFailure(error,{id,args,root:workRoot,canDiscover:effective.has('workspace.list')||effective.has('workspace.find'),singleReader})
       if(!failure)throw error
       return {content:[{type:'text',text:JSON.stringify(failure)}],details:{capability:id,code:failure.error.code}}

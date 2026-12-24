@@ -72,3 +72,11 @@ A plan is bound to the absolute profile path, proposal contents, current file ha
 Rollback checks the receipt against its locally saved record, all target files, and all backups before the first restore. If a file, role state, or Studio history changed after application, rollback stops without removing subsequent changes. A new role and its skill share one Studio revision and roll back together only if nobody added records after Pi Admin.
 
 Files are stored in `profile/agent/agents`, `profile/agent/policy/capabilities/roles`, `profile/instructions`, the `profile/studio` registry, and `profile/.neopi-admin` backups. Symlinks, hard links, unsafe names, recognized secret patterns, and unsafe control characters are rejected. Detection is limited, so inspect content before local confirmation. Pi Admin does not activate unknown extensions or packages and does not connect to the global Pi profile.
+
+## Persistent workspace permissions in 3.2
+
+In an approved Autonomous profile, run `pi trust workspace plan <absolute-directory> [role,role] [--tool-data]`. Review every row. Apply with `pi trust workspace apply <absolute-directory> <hash> [role,role] [--tool-data]` using the same options. This replaces this project's role list. The optional flag permits approved tool results for marked workers on their pinned models.
+
+The closest approved ancestor applies. Reader and auditor presets add read-only access. Developer and admin may add declared source creation and checked edits. None adds nothing. Use small sources up to 32 KiB. Read before editing. Shell, SSH and MCP operations still require separate approval. One-shot assignments take precedence.
+
+Run `pi trust workspace revoke <absolute-directory>` to preview and repeat with the returned revokeHash as the last argument to revoke. Check parent grants too. Model and instruction changes invalidate affected approvals. Keep `profile/persistent-permissions.json` local.

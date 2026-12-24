@@ -1,7 +1,7 @@
 {
   "name": "neopi-installer",
   "private": true,
-  "version": "3.1.0-rc.5",
+  "version": "3.2.0-rc.1",
   "engines": {"node": ">=24"},
   "scripts": {
     "setup": "node neopi.mjs install",

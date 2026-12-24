@@ -81,3 +81,12 @@ test('active dispatch loses access when local authorizations change', t => {
     assert.equal(checkLease(profile,lease,{operation:'neopi_read',target:'a'}).allowed,false)
   }
 })
+
+test('workspace permission changes invalidate existing dispatches before the next operation', t => {
+  const { profile, open } = fixture(t)
+  const file = path.join(profile, 'persistent-permissions.json')
+  fs.writeFileSync(file, JSON.stringify({schema:1,workspaces:[]}))
+  const lease = open(['neopi_read'])
+  fs.unlinkSync(file)
+  assert.equal(checkLease(profile,lease,{operation:'neopi_read',target:'a'}).reason,'policy-changed')
+})

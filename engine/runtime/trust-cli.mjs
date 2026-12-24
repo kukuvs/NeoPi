@@ -1,3 +1,4 @@
+import {persistentRevokePlan,persistentPlan,applyPersistent,revokePersistent} from './persistent.mjs'
 import assert from 'node:assert/strict'
 import {readTrust,trustPlan,applyTrust,revokeTrustPlan,revokeTrust} from './trust-profile.mjs'
 import {history,listLeases,revokeLease} from './trust-lease.mjs'
@@ -9,6 +10,20 @@ export function trustSummary(profile){
 export function trustCLI(profile,args){
  const [action='status',first,second,third]=args
  switch(action){
+ case 'workspace':{
+   assert(['plan','apply','revoke'].includes(first)&&second,'trust workspace plan|apply|revoke <absolute-directory> [hash] [roles] [--tool-data]')
+   if(first==='revoke'){
+     assert(args.length===3||args.length===4,'Unexpected revocation arguments')
+     return third===undefined?persistentRevokePlan(profile,second):revokePersistent(profile,second,third)
+   }
+   const rest=args.slice(first==='plan'?3:4)
+   const extra=rest.at(-1)==='--tool-data'
+   if(extra)rest.pop()
+   assert(rest.length<=1,'Unexpected workspace arguments')
+   const roles=rest[0]?.split(',')
+   if(first==='plan')return persistentPlan(profile,second,roles,extra)
+   return applyPersistent(profile,second,third,roles,extra)
+ }
  case 'status':return trustSummary(profile)
  case 'leases':return listLeases(profile)
  case 'history':return history(profile).slice(-50)
@@ -30,6 +45,6 @@ export function trustCLI(profile,args){
    }
    return action==='plan'?trustPlan(profile,options):applyTrust(profile,options,third)
  }
- default:throw Error('trust status | leases | history | explain | stop <id> | plan | apply | revoke')
+ default:throw Error('trust workspace | status | leases | history | explain | stop <id> | plan | apply | revoke')
  }
 }

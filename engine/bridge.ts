@@ -12,6 +12,7 @@ import {readFileSync} from 'node:fs'
 import {registerStudio,instructions} from './runtime/studio.mjs'
 import {effectivePackage,loadContext} from './runtime/packages.mjs'
 import {legacyRoleAccess} from './runtime/import-grants.mjs'
+import {persistentAccess} from './runtime/persistent.mjs'
 import {installMemory} from './runtime/memory-engine.mjs'
 import {profileInstructions,profileRoot} from './profile.mjs'
 import {memoryBinding} from './memory-binding.mjs'
@@ -56,22 +57,32 @@ export default function neoPiBridge(pi:any){
     const file=join(roleRoot(agentDir),'policy','capabilities','roles',role+'.json')
     if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));packageTools=Array.isArray(contract.tools)?contract.tools:[]}
   }
+  const workspace=process.env.NEOPI_WORK
+  const onceBinding={profile:profileRoot(),role,root:workspace}
+  const onceSlot=!lead&&process.env.NEOPI_ONCE_TOKEN?getOnce(onceBinding):null
+  const persistent=!lead&&!process.env.NEOPI_ONCE_TOKEN&&!process.env.NEOPI_READER_FILE&&workspace&&workspace===process.env.NEOPI_LAUNCH_CWD&&workspace===process.cwd()
+    ?persistentAccess(profileRoot(),workspace,role):null
+  const persistentMap:Record<string,string>={read:'workspace.read',grep:'workspace.grep',ls:'workspace.list',find:'workspace.find',write:'workspace.write',edit:'workspace.edit'}
+  const persistentCaps=(persistent?.tools??[]).map((name:string)=>persistentMap[name]).filter(Boolean)
+  const persistentNames:Record<string,string>={'workspace.read':'neopi_read','workspace.grep':'neopi_grep','workspace.list':'neopi_ls','workspace.find':'neopi_find','workspace.write':'neopi_write','workspace.edit':'neopi_edit'}
+  const effectiveTools=[...new Set([...packageTools,...persistentCaps.map((id:string)=>persistentNames[id])])]
+    .filter(name=>!onceSlot||name!=='neopi_edit')
   if(role==='reader'&&process.env.NEOPI_READER_FILE){
     const definition=JSON.parse(readFileSync(join(roleRoot(agentDir),'policy','capabilities','roles','reader.json'),'utf8'))
     if(!definition.tools.includes('neopi_read'))throw Error('Missing reader capability')
     registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,requested:['workspace.read'],installed:['workspace.read'],policy:['workspace.read'],approved:['workspace.read'],assignedPaths:[process.env.NEOPI_READER_FILE]})
   }
   const capabilityMap:Record<string,string>={neopi_read:'workspace.read',neopi_grep:'workspace.grep',neopi_find:'workspace.find',neopi_ls:'workspace.list',neopi_write:'workspace.write',neopi_edit:'workspace.edit',neopi_code_search:'code.search',neopi_git_read:'git.read',neopi_role_memory:'memory.role.read',ctx_search:'context.search'}
-  const capIds=(role==='reader'&&process.env.NEOPI_READER_FILE?packageTools.filter(x=>x!=='neopi_read'):packageTools).map(x=>capabilityMap[x]).filter(Boolean)
+  const capIds=[...new Set((role==='reader'&&process.env.NEOPI_READER_FILE?effectiveTools.filter(x=>x!=='neopi_read'):effectiveTools).map(x=>capabilityMap[x]).filter(Boolean))]
   if(capIds.length){
     const accessFile=join(roleRoot(agentDir),'access-'+role+'.json')
     const access=existsSync(accessFile)?JSON.parse(readFileSync(accessFile,'utf8')):legacyRoleAccess(agentDir,role)
     const assigned=access.paths
-    const binding={profile:profileRoot(),role,root:process.env.NEOPI_WORK}
-    const slot=process.env.NEOPI_ONCE_TOKEN&&capIds.includes('workspace.write')?getOnce(binding):null
+    const binding=onceBinding
+    const slot=onceSlot&&capIds.includes('workspace.write')?onceSlot:null
     const test=slot?.path?.endsWith('.test.mjs')
     const once=slot?{
-      path:slot.path,only:!access.capabilities.includes("workspace.write"),
+      path:slot.path,only:true,
       description:' Include the returned sha256, verified byte count and a concise copy of the generated code in your result for independent review. Single assigned new file '+slot.path+(test?' must define synchronous test() returning true in isolated QuickJS, no imports, exports or host APIs.':''),
       async run({path,content}:any){
         if(test)await checkScript(content)
@@ -81,7 +92,7 @@ export default function neoPiBridge(pi:any){
     }:undefined
     const extra=once?['workspace.write']:[]
     const installed=['workspace.read','workspace.grep','workspace.find','workspace.list','workspace.write','workspace.edit','code.search','git.read','memory.role.read']
-    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:[...access.requests,...extra],installed,policy:capIds,approved:[...access.capabilities,...extra],assignedPaths:assigned,once})
+    registerCapabilities(guarded,{role,workRoot:process.env.NEOPI_WORK,memoryDir:join(profileRoot(),'memory'),session:process.env.NEOPI_MEMORY_SESSION,requested:[...access.requests,...extra,...persistentCaps],installed,policy:capIds,approved:[...access.capabilities,...extra,...persistentCaps],assignedPaths:assigned,once,persistent:persistentCaps})
   }
   const connectorPolicyFile=join(profileRoot(),'connectors-policy.json')
   if(existsSync(connectorPolicyFile)){
@@ -96,7 +107,7 @@ export default function neoPiBridge(pi:any){
     }
   }
   if(!lead){
-    authority=taskAuthority({profile:profileRoot(),scope:process.env.NEOPI_WORK,role,tools:packageTools,connectors:targets,taskName:process.env.PI_SUBAGENT_NAME,readerFile:process.env.NEOPI_READER_FILE})
+    authority=taskAuthority({profile:profileRoot(),scope:process.env.NEOPI_WORK,role,tools:effectiveTools,baseTools:packageTools,connectors:targets,taskName:process.env.PI_SUBAGENT_NAME,readerFile:process.env.NEOPI_READER_FILE})
     pi.on('session_shutdown',()=>authority.end())
     process.once('exit',()=>{try{authority.end()}catch{}})
   }
@@ -126,6 +137,7 @@ export default function neoPiBridge(pi:any){
     bound=bindInstructions(profile,role,body+addition)
     sessionInstructions='[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)
     if(lead&&delegate)sessionInstructions+='\nFor Swarm, agent_catalog recommend_batch performs search and detail together. Use a single batch with limit 2 and requiredTools (neopi_read for file work, requiredAnyTools [["neopi_ls","neopi_find"]] for discovery). For each independent check choose a different qualified route when possible. Pass only relative file names. Use team_execute once with concise nonduplicated prompts. End the turn while workers run. After all automatic results, inspect task_graph receipts once, team_review each verified child AND the root objective (id=objective, criterion completion, result decision) using observed proofs, then team_finish with the complete answer. Independently resolve minor mistakes in worker drafts before review. Verify the corrected artifact yourself against the actual user requirements, including any explicitly allowed fallback. Cite your checks, distinguish reasoning from execution and never claim an unperformed test.'
+    if(persistentCaps.some((k:string)=>k==='workspace.write'||k==='workspace.edit'))sessionInstructions+='\nOnly for assigned code changes use the managed neopi_write for new sources and neopi_read then neopi_edit for an existing source. No direct filesystem writes. Report the verified path and digest. Never change files on a review-only task.'
     return {systemPrompt:e.systemPrompt+'\n'+sessionInstructions}
   })
   const outboundGuard=(e:any,ctx:any)=>{
@@ -172,7 +184,7 @@ export default function neoPiBridge(pi:any){
     if(lead&&coordinatorTools.includes(e.toolName))return
     if(role==='reader'&&e.toolName==='neopi_read'&&process.env.NEOPI_READER_FILE&&e.input.path===process.env.NEOPI_READER_FILE)return
     if(!lead&&role==='mini-analyst'&&['ctx_execute','ctx_search'].includes(e.toolName))return
-    if(!lead&&packageTools.includes(e.toolName)&&!(role==='reader'&&process.env.NEOPI_READER_FILE&&e.toolName==='neopi_read'))return
+    if(!lead&&effectiveTools.includes(e.toolName)&&!(role==='reader'&&process.env.NEOPI_READER_FILE&&e.toolName==='neopi_read'))return
     if(connectorTools.includes(e.toolName))return
     return {block:true,reason:'Outside the NeoPi Studio capability set.'}
   })

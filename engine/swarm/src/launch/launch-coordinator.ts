@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { readOperationalAccessPolicy, type OperationalAccessPolicyProvider } from "../delivery-operations/operational-access.ts";
 import { readLocalGitAccessPolicy } from "../delivery-operations/local-git-access.ts";
@@ -188,6 +189,16 @@ export async function coordinateSubagentLaunch(
 		await storage.writeLaunchMetadataWhenReady(launchMetadata, 0);
 	}
 	const envVars = getBaseSubagentEnvVars(prepared, params, resolveEffectiveSessionMode);
+	// Carry the selected workspace across deny-env filtering. Worktrees and
+	// alternate directories never receive a persistent workspace grant.
+	if (process.env.NEOPI_PROFILE_DIR) {
+		const workspace = process.env.NEOPI_LAUNCH_CWD;
+		const childCwd = forcedCwd ?? prepared.runtimePaths.targetCwdForSession;
+		envVars.NEOPI_PROFILE_DIR = process.env.NEOPI_PROFILE_DIR;
+		envVars.NEOPI_WORK = process.env.NEOPI_WORK ?? "";
+		envVars.NEOPI_LAUNCH_CWD = workspace && resolve(workspace) === resolve(childCwd) &&
+			resolve(workspace) === resolve(process.env.NEOPI_WORK ?? ".") ? workspace : "";
+	}
 	const standingOwner = (options.operationalAccessPolicyProvider ?? readOperationalAccessPolicy)().mode === "standing-owner";
 	const operationalAuthority = standingOwner || (params.agent === "local-git" && readLocalGitAccessPolicy().mode === "standing-local")
 		? undefined

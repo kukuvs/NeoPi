@@ -68,7 +68,7 @@ function locked(profile, fn) {
   finally { try { fs.unlinkSync(owner) } catch (e) { if (e.code !== 'ENOENT') throw e }; fs.rmdirSync(lock) }
 }
 function policyHash(profile, role) {
-  const files = ['trust-policy.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`,
+  const files = ['trust-policy.json', 'persistent-permissions.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`,
     'assignments.json','prompt/policies.json','agents/legacy/permissions.json',
     `package-grants/${role}.json`,`package-settings/${role}.json`,
     `packages/${role}/agent.yaml`,`packages/${role}/INSTRUCTIONS.md`]

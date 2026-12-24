@@ -1,3 +1,6 @@
+import { persistentAccessMap } from "../../../runtime/persistent.mjs";
+import { persistentWorkerTools } from "../launch/persistent-tools.ts";
+import { resolveSubagentIsolation } from "../launch/worktree-isolation.ts";
 import {roleRoot} from '../../../runtime/generated.mjs'
 import {score, preferReady} from "./ranking.mjs";
 import { lstatSync, readdirSync } from "node:fs";
@@ -175,6 +178,10 @@ export function getCapabilityCatalog(options: CapabilityCatalogOptions): Capabil
 	const definitions = getEffectiveAgentDefinitions(options.cwd);
 	const byName = new Map<string, ResolvedAgentDefinition>(definitions.map((definition) => [definition.name, definition]));
 	const entries: CapabilityCatalogEntry[] = [];
+	const workspace = process.env.NEOPI_LAUNCH_CWD;
+	const persistent = !process.env.NEOPI_ONCE_TOKEN && !process.env.NEOPI_READER_FILE && process.env.NEOPI_PROFILE_DIR && workspace &&
+		workspace === process.env.NEOPI_WORK && workspace === options.cwd
+		? persistentAccessMap(process.env.NEOPI_PROFILE_DIR, workspace) : new Map();
 	for (const file of files) {
 		const name = file.slice(0, -5);
 		const definition = byName.get(name);
@@ -204,7 +211,13 @@ export function getCapabilityCatalog(options: CapabilityCatalogOptions): Capabil
 					definition.allowModelOverride !== false ||
 					definition.allowedModels?.split(",").map(item => item.trim()).join(",") !== pin.model) continue;
 			}
-			entries.push({ ...contract, visibleTo, spawnable: true });
+			const candidateTools = persistentWorkerTools(name, options.cwd, persistent.get(name) ?? null).filter(tool => !denied.has(tool));
+			const extra = candidateTools.length && resolveSubagentIsolation(name, undefined, definition.isolation) ? [] : candidateTools;
+			const tools = [...new Set([...contract.tools, ...extra])];
+			const writes = extra.some(tool => tool === "neopi_write" || tool === "neopi_edit");
+			entries.push({ ...contract, tools, lens: writes
+				? { ...contract.lens, readOnly: false, writeScope: "task-lease" } : contract.lens,
+				visibleTo, spawnable: true });
 		} catch {
 			// Invalid, missing, oversized, or filesystem-rejected contracts fail closed and remain undiscoverable.
 		}

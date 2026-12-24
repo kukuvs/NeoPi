@@ -91,3 +91,30 @@ test('coordinator group plan covers its actual orchestration receipts',t=>{
  const req={profile:root,role:'coordinator',provider:'openai',model:'gpt-6.1-sol',instructions:bindInstructions(root,'coordinator',body)}
  assert.equal(isOutboundAllowed({input:[{type:'function_call_output',output:'done'}]},req).ok,true)
 })
+
+import {trustCLI} from '../engine/runtime/trust-cli.mjs'
+test('workspace tool results require explicit consent, worker identity and live project',t=>{
+ const {root}=fixture(t), workspace=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'neopi-lab-')))
+ t.after(()=>fs.rmSync(workspace,{recursive:true,force:true}))
+ const opt={mode:'autonomous',roles:['reader']}
+ applyTrust(root,opt,trustPlan(root,opt).confirmation)
+ const cmd=(action,...rest)=>trustCLI(root,['workspace',action,workspace,...rest])
+ const plan=cmd('plan','reader','--tool-data')
+ assert.equal(plan.roles[0].toolData,true)
+ assert.throws(()=>cmd('apply',plan.hash,'reader'))
+ cmd('apply',plan.hash,'reader','--tool-data')
+ const request={profile:root,role:'reader',provider:'openai',model:'gpt-6-luna',instructions:readerInstructions(root)}
+ const check=()=>isOutboundAllowed({messages:[{role:'tool',content:'result'}]},request)
+ const old=process.cwd(), original=process.env
+ try{
+  process.env={...original,NEOPI_PROFILE_DIR:root,NEOPI_WORK:workspace,NEOPI_LAUNCH_CWD:workspace,PI_SUBAGENT_AGENT:'reader'}
+  assert.equal(check().reason,'data_boundary')
+  process.chdir(workspace)
+  assert.equal(check().ok,true)
+  process.env.PI_SUBAGENT_AGENT='other'
+  assert.equal(check().reason,'data_boundary')
+  process.env.PI_SUBAGENT_AGENT='reader'
+  cmd('revoke',cmd('revoke').revokeHash)
+  assert.equal(check().reason,'data_boundary')
+ }finally{process.chdir(old);process.env=original}
+})

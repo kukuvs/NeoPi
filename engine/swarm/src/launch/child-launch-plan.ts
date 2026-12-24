@@ -1,5 +1,7 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { persistentWorkerTools } from "./persistent-tools.ts";
+import { resolveSubagentIsolation } from "./worktree-isolation.ts";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AgentDefaults } from "../agents/definitions.ts";
 import { APPROVED_DYNAMIC_OVERRIDE_MODELS, APPROVED_PINNED_ROLE_MODELS, assertModelAllowed, splitModelRef } from "../agents/model-refs.ts";
@@ -316,7 +318,17 @@ export async function buildChildLaunchPlan(options: ChildLaunchPlanOptions): Pro
 	const subagentSessionFile = generateSubagentSessionFile(
 		resolveSubagentNoSession(agentDefs) ? join(tmpdir(), "pi-subagents", "sessions") : runtimePaths.sessionDir,
 	);
-	const tools = agentDefs?.tools ?? params.tools;
+	const baseTools = agentDefs?.tools ?? params.tools;
+	// Keep the generated role definition intact. Only the launch allowlist gains
+	// tools from a currently approved workspace grant.
+	const candidateTools = persistentWorkerTools(params.agent, runtimePaths.targetCwdForSession);
+	if (candidateTools.length && resolveSubagentIsolation(params.agent, params.isolation, agentDefs?.isolation)) {
+		throw new Error("Persistent workspace tools require direct workspace execution.");
+	}
+	const extraTools = candidateTools;
+	const tools = extraTools.length
+		? [...new Set([...(baseTools && baseTools !== "none" ? baseTools.split(",").map(t => t.trim()).filter(Boolean) : []), ...extraTools])].join(",")
+		: baseTools;
 	const skills = params.skills ?? agentDefs?.skills;
 	const injectSkills = agentDefs?.injectSkills;
 	const extensionSources = resolveSubagentExtensions(agentDefs);

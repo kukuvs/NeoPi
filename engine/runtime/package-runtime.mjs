@@ -114,7 +114,7 @@ export function renderPackages(profile,output,config,defaults,grants,{onceRole}=
    ...(ctx?['extensions: '+extensions.join(', ')]:[]),'skills: none','spawning: false','no-context-files: true','visible-to: root',
    'mode: background','async: true','auto-exit: true','system-prompt: replace','session-mode: standalone',
    'parent-close-policy: terminate','timeout: 300','---','',body,''].join('\n')
-  const writable=tools.includes("neopi_write")||capabilities.some(c=>['workspace.write','workspace.edit'].includes(c))
+  const writable=tools.includes('neopi_write')||tools.includes('neopi_edit')||capabilities.some(c=>['workspace.write','workspace.edit'].includes(c))
   write('agents/'+id+'.md',definition)
   write('policy/capabilities/roles/'+id+'.json',{schemaVersion:1,name:id,purpose,competencies:p.competencies.length?p.competencies:[purpose],taskTypes:[purpose],
    defaultModel:model,defaultThinking:thinking,allowedModels:[model],tools:actual,extensions,mcp:{servers:[],operations:{}},
