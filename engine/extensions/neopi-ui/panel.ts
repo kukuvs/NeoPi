@@ -15,8 +15,8 @@ export function sidebar(s:any,tui:any){return {invalidate(){},render(w:number){
  s.callRows=[];s.taskRows=[];s.logRows=0;s.taskStartRow=0
  if(w<14){row(ink(violet)+"π");row(ink(cyan)+"›");row(ink(green)+s.calls.length);while(out.length<h)row();return out}
  const calls=s.calls||[],tasks=s.tasks||[], metrics=s.swarm||[]
- const spacious=h>=56, metricHeight=spacious?8:h>=44?6:4, taskBudget=tasks.length?2+Math.min(5,tasks.length,Math.max(1,Math.floor((h-10)/3)))*2:3
- const n=Math.max(0,Math.min(10,calls.length,Math.floor((h-metricHeight-taskBudget-2-(h>=44?3:h>=43?1:0))/2)))
+ const spacious=h>=56, metricHeight=spacious?8:h>=44?6:4, trustHeight=s.trust?1:0, taskBudget=tasks.length?2+Math.min(5,tasks.length,Math.max(1,Math.floor((h-10)/3)))*2:3
+ const n=Math.max(0,Math.min(10,calls.length,Math.floor((h-metricHeight-trustHeight-taskBudget-2-(h>=44?3:h>=43?1:0))/2)))
  const start=Math.max(0,Math.min(calls.length-n,s.focus==="calls"?s.sel-Math.floor(n/2):calls.length-n))
  if(spacious)row()
  row(ink(violet)+"ВЫЗОВЫ Pi",ink(muted)+(calls.length?n+" из "+calls.length:"—"))
@@ -38,10 +38,10 @@ export function sidebar(s:any,tui:any){return {invalidate(){},render(w:number){
  if(h>=44&&(!spacious||h>=58))row()
  s.taskStartRow=out.length+1
  row(ink(violet)+"ЗАДАЧИ",ink(muted)+(tasks.length?tasks.filter((x:any)=>x.status==="done").length+" / "+tasks.length+" принято":"Без графа"),"131522")
- if(!tasks.length&&out.length<h-metricHeight){row(ink(white)+"π Pi · основной агент");if(out.length<h-metricHeight)row(ink(muted)+(s.busy?"● В работе":"Ожидание"))}
+ if(!tasks.length&&out.length<h-metricHeight-trustHeight){row(ink(white)+"π Pi · основной агент");if(out.length<h-metricHeight-trustHeight)row(ink(muted)+(s.busy?"● В работе":"Ожидание"))}
  if(h>=44)row()
  const step=spacious&&h-metricHeight-out.length>=Math.min(5,tasks.length)*3+1?3:2
- const cap=Math.max(0,Math.min(5,tasks.length,Math.floor((h-metricHeight-out.length-1)/step)))
+ const cap=Math.max(0,Math.min(5,tasks.length,Math.floor((h-metricHeight-trustHeight-out.length-1)/step)))
  const selected=s.focus==="tasks"?s.sel:question>=0?question:0
  const offset=Math.max(0,Math.min(tasks.length-cap,selected-Math.floor(cap/2)))
  tasks.slice(offset,offset+cap).forEach((t:any,j:number)=>{
@@ -51,8 +51,10 @@ export function sidebar(s:any,tui:any){return {invalidate(){},render(w:number){
   row(ink(muted)+"   "+clean(t.agent?.split(" / ")[0]||t.id),ink(col)+tag,bg)
   s.taskRows.push({y,end:out.length,index:i});if(step===3)row()
  })
- if(out.length<h-metricHeight&&tasks.length)row(ink(cyan)+(s.focus==="calls"?"↑↓ Выбор  Enter Подробнее":s.focus?"↑↓ Выбор  F6 Подробнее":"↑↓ Выбор  F6 Детали"),ink(muted)+(tasks.length>cap?(offset+cap===tasks.length?"↑ Ещё "+offset:"↓ Ещё "+(tasks.length-offset-cap)):""))
- while(out.length<h-metricHeight)row()
+ if(out.length<h-metricHeight-trustHeight&&tasks.length)row(ink(cyan)+(s.focus==="calls"?"↑↓ Выбор  Enter Подробнее":s.focus?"↑↓ Выбор  F6 Подробнее":"↑↓ Выбор  F6 Детали"),ink(muted)+(tasks.length>cap?(offset+cap===tasks.length?"↑ Ещё "+offset:"↓ Ещё "+(tasks.length-offset-cap)):""))
+ while(out.length<h-metricHeight-trustHeight)row()
+ if(s.trust){const active=Array.isArray(s.trust.active)?s.trust.active.length:s.trust.active??0
+   row(ink(violet)+"ДОВЕРИЕ · "+clean(s.trust.mode||"—"),ink(active?green:muted)+"Активно "+clean(active),"161827")}
  if(metricHeight){if(metricHeight>4)row("","","151824");row(ink(violet)+"SWARM",ink(done?green:gold)+clean(metrics[0]==="SWARM OPEN"&&s.gate?s.gate:metrics[0]||"IDLE").replace(/^SWARM\s*/,""),"161827")
   const values:Record<string,string>={};for(const text of metrics.slice(1)){const re=/(Active|Held|Ready|Waiting|Unsettled|Width)\s+(\S+)/g;let m;while((m=re.exec(text)))values[m[1]]=m[2]}
   if(metricHeight>4)row("","","151824")

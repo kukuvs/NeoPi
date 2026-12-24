@@ -4,6 +4,9 @@ import {installSwarm} from "./swarm.ts"
 import {styleChat} from "./chat.ts"
 import {sidebar,ink,muted,white,cyan,violet,gold,clean,reset,pair} from "./panel.ts"
 import {filterNativeWidgets} from "./widget-filter.mjs"
+import {trustCommandArgs,trustView} from "./trust-view.mjs"
+import {trustCLI} from "../../runtime/trust-cli.mjs"
+import {profileRoot} from "../../profile.mjs"
 
 function call(id:string,tool:string,args:any,ts:number){
  args=args?.request??args
@@ -30,6 +33,19 @@ export default function neoPi(pi:any){
    else if(failed.has(k)){v.name="Повторная проверка";failed.get(k).resolved=true;failed.delete(k)}
  }
  const refresh=()=>ui?.requestRender()
+ function refreshTrust(){
+   try{s.trust=trustCLI(profileRoot(),["status"])}catch{s.trust=undefined}
+ }
+ pi.registerCommand("trust",{description:"Доверие · /trust status, leases, stop <id>, history, explain",handler:async(arg:string,c:any)=>{
+   try{
+     const args=trustCommandArgs(arg),action=args[0]
+     const result=action==="explain"?undefined:trustCLI(profileRoot(),args)
+     refreshTrust();refresh()
+     const view=trustView(action,result)
+     if(c.mode==="tui"&&c.ui.custom)await detail(c,view)
+     else c.ui.notify([view.title,view.description,...view.history].join("\n"),"info")
+   }catch(error:any){c.ui.notify(clean(error?.message||"Не удалось прочитать состояние доверия"),"warning")}
+ }})
  pi.registerCommand("neo",{description:"Интерфейс Pi · /neo fold, /neo raw, /neo log, /neo tasks, /neo side",handler:async(arg:string,c:any)=>{
    if(!ui||c.mode!=="tui")return
    const mode=arg.trim()
@@ -58,7 +74,7 @@ export default function neoPi(pi:any){
  installSwarm(pi,s,refresh)
  pi.on("session_tree",(_:any,c:any)=>{if(ui)rebuild(c)})
  pi.on("agent_start",()=>{s.busy=true;refresh()})
- pi.on("agent_end",()=>{s.busy=false;refresh()})
+ pi.on("agent_end",()=>{s.busy=false;refreshTrust();refresh()})
  pi.on("tool_execution_start",(e:any)=>{
    if(!ui)return
    s.calls.push(call(e.toolCallId,e.toolName,e.args,Date.now()));refresh()
@@ -71,7 +87,7 @@ export default function neoPi(pi:any){
  pi.on("session_shutdown",stop)
  pi.on("session_start",(_:any,c:any)=>{
    if(c.mode!=="tui")return
-   stop();ctx=c;rebuild(c)
+   stop();ctx=c;refreshTrust();rebuild(c)
    c.ui.setFooter((t:any)=>{ui=t;return {render:()=>[],invalidate(){}}})
    const native=ui?.layoutRoot, transcript=native?.entries?.[0]?.component, dock=native?.entries?.[1]?.component
    const doc=transcript?.child, chat=doc?.children?.[2]
@@ -133,6 +149,11 @@ export default function neoPi(pi:any){
      const taskDown=key("ctrl+alt+down")||data==="\x1b[1;7B"
      const taskOpen=key("f6")||data==="\x1b[17~"
      if(taskUp||taskDown||taskOpen){
+       if(taskOpen&&!s.tasks.length&&s.trust){
+         s.dialog=true
+         void detail(ctx,trustView("status",s.trust)).catch(()=>ctx.ui.notify("Не удалось открыть состояние доверия","warning")).finally(()=>{s.dialog=false;refresh()})
+         return {consume:true}
+       }
        if(!s.tasks.length){ctx.ui.notify("В графе пока нет задач","info");return {consume:true}}
        if(s.focus!=="tasks")s.sel=Math.max(0,s.tasks.findIndex((t:any)=>t.question))
        else s.sel=Math.min(s.tasks.length-1,Math.max(0,s.sel+(taskUp?-1:taskDown?1:0)))
