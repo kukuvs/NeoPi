@@ -1,8 +1,8 @@
-import { installChildCapabilityGuard } from "../capabilities/child-guard.ts";
+import { authorizeBoundTool, installChildCapabilityGuard } from "../capabilities/child-guard.ts";
 import { installExecutionBudget } from "../runtime/child-execution-budget.ts";
 import { registerKnowledge } from "../knowledge/extension.ts";
 import { installTrustedChildContext } from "../knowledge/trusted-context.ts";
-import { authorizeChildToolCall, authorizeMcpOperation } from "../capabilities/guard.ts";
+import { authorizeMcpOperation } from "../capabilities/guard.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	endedAtToolUseBoundary,
@@ -119,7 +119,7 @@ export default function (pi: ExtensionAPI) {
 	if (process.env.PI_SUBAGENT_AGENT) {
 		pi.on("tool_call", (event) => {
 			if (!capabilityGuard) return { block: true, reason: "Child capability binding is missing or invalid; all tool calls are denied." };
-			const decision = authorizeChildToolCall(capabilityGuard.contract, event.toolName, event.input);
+			const decision = authorizeBoundTool(capabilityGuard, event.toolName, event.input);
 			return decision.allowed ? {} : { block: true, reason: `Child capability denied: ${decision.reason}` };
 		});
 	}

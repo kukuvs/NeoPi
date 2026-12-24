@@ -248,7 +248,7 @@ export function registerCapabilities(pi,{role,workRoot,memoryDir,session,request
   const singleReader=role==='reader'&&id==='workspace.read'&&!persistentCaps.has(id)
   if(singleReader&&paths.size!==1)continue
   const schema=singleReader?{properties:{path:{type:'string',enum:[...paths]}},required:['path']}:schemas[id]
-  pi.registerTool({name:toolNames[id],label:byId.get(id).description,description:`Role ${role} capability ${id}. Use relative workspace paths only. Access is bounded to the assigned workspace.`+(singleWrite?once.description:"")+(persistentCaps.has(id)&&id==='workspace.edit'?' Read the original file before editing.':''),parameters:{type:'object',...schema,additionalProperties:false},async execute(_callId,args){
+  pi.registerTool({name:toolNames[id],label:byId.get(id).description,description:`Role ${role} capability ${id}. Use relative workspace paths only. Access is bounded to the assigned workspace.`+(singleWrite?once.description:"")+(persistentCaps.has(id)&&id==='workspace.write'?' CREATE NEW source files only. Existing files require neopi_read followed by neopi_edit.':'')+(persistentCaps.has(id)&&id==='workspace.edit'?' Modify an existing source file only after neopi_read. Use the exact unique original text for find.':''),parameters:{type:'object',...schema,additionalProperties:false},async execute(_callId,args){
     const workspaceWrite=persistentCaps.has(id)&&(!paths.size||paths.has(args.path))
     if(singleWrite&&once.only&&args.path!==once.path||
       (write||role==='reader'&&id==='workspace.read')&&!paths.has(args.path)&&!workspaceWrite&&!(singleWrite&&args.path===once.path))throw Error('Path was not explicitly assigned by the owner')

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.0-rc.3
+
+- Recheck approved project tools in the child process against its launch snapshot and current role. Preserve the original capability hash and enforce revocation before execution.
+
 ## 3.2.0-rc.2
 
 - Use the actual connector type for policy selection so opaque operation IDs do not trigger unrelated maintenance instructions.

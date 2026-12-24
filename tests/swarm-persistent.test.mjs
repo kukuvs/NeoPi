@@ -35,7 +35,7 @@ test('selected workspace tools reach the worker lease and revocation stops it',a
  applyTrust(profile,opts,trustPlan(profile,opts).confirmation)
  const plan=persistentPlan(profile,workspace,[role],true)
  applyPersistent(profile,workspace,plan.hash,[role],true)
- const cwd=process.cwd(), keys=['NEOPI_PROFILE_DIR','NEOPI_LAUNCH_CWD','NEOPI_WORK','PI_CODING_AGENT_DIR','NEOPI_STUDIO_ROLES','NEOPI_STUDIO_PINS']
+ const cwd=process.cwd(), keys=['NEOPI_PROFILE_DIR','NEOPI_LAUNCH_CWD','NEOPI_WORK','PI_CODING_AGENT_DIR','NEOPI_STUDIO_ROLES','NEOPI_STUDIO_PINS','PI_SUBAGENT_AGENT','PI_SUBAGENT_CAPABILITY_HASH']
  const prior=Object.fromEntries(keys.map(k=>[k,process.env[k]]))
  let authority
  try{
@@ -62,6 +62,32 @@ test('selected workspace tools reach the worker lease and revocation stops it',a
   const baseContract=JSON.parse(fs.readFileSync(path.join(agent,'policy','capabilities','roles',role+'.json'),'utf8'))
   assert.ok(!baseContract.tools.includes('neopi_write'),'fixture must exercise the overlay')
   assert.ok(!baseContract.tools.includes('neopi_edit'),'fixture must exercise the overlay')
+  const contractFile=path.join(agent,'policy','capabilities','roles',role+'.json')
+  Object.assign(process.env,{PI_SUBAGENT_AGENT:role,PI_SUBAGENT_CAPABILITY_HASH:sha(fs.readFileSync(contractFile))})
+  const {loadChildCapabilityGuard,authorizeBoundTool}=await import('../engine/swarm/src/capabilities/child-guard.ts')
+  const guard=loadChildCapabilityGuard()
+  assert.ok(guard)
+  assert.equal(guard.contract.tools.includes('neopi_edit'),false)
+  assert.equal(authorizeBoundTool(guard,'neopi_write',{path:'sample.mjs'}).allowed,true)
+  assert.equal(authorizeBoundTool(guard,'neopi_edit',{path:'sample.mjs'}).allowed,true)
+  assert.equal(authorizeBoundTool(guard,'bash',{}).allowed,false)
+  const validHash=process.env.PI_SUBAGENT_CAPABILITY_HASH
+  process.env.PI_SUBAGENT_CAPABILITY_HASH='0'.repeat(64)
+  assert.throws(()=>loadChildCapabilityGuard(),/hash/)
+  assert.equal(authorizeBoundTool(guard,'neopi_edit',{path:'sample.mjs'}).allowed,false)
+  process.env.PI_SUBAGENT_CAPABILITY_HASH=validHash
+  const {registerCapabilities}=await import('../engine/capabilities.mjs')
+  const registered=new Map(), caps=['workspace.read','workspace.write','workspace.edit']
+  registerCapabilities({registerTool:t=>registered.set(t.name,t)},{role,workRoot:workspace,requested:caps,installed:caps,policy:caps,approved:caps,persistent:caps})
+  const call=async(name,args)=>{
+   assert.equal(authorizeBoundTool(guard,name,args).allowed,true)
+   return registered.get(name).execute('call',args)
+  }
+  await call('neopi_write',{path:'sample.mjs',content:'export const value = 1;\n'})
+  assert.equal(fs.readFileSync(path.join(workspace,'sample.mjs'),'utf8'),'export const value = 1;\n')
+  await call('neopi_read',{path:'sample.mjs'})
+  await call('neopi_edit',{path:'sample.mjs',find:'1',replace:'2'})
+  assert.equal(fs.readFileSync(path.join(workspace,'sample.mjs'),'utf8'),'export const value = 2;\n')
   assert.deepEqual(persistentWorkerTools(role,base),[])
   assert.deepEqual(persistentWorkerTools('reader',workspace,{tools:['read','write','edit']}),['neopi_read'])
   authority=taskAuthority({profile,scope:workspace,role,tools,baseTools:[],connectors:new Map(),taskName:'task'})
@@ -69,6 +95,8 @@ test('selected workspace tools reach the worker lease and revocation stops it',a
   authority.guard('neopi_write',{path:'test.mjs'})
   assert.throws(()=>authority.guard('neopi_write',{path:'../outside.mjs'}),/denied/)
   revokePersistent(profile,workspace,persistentRevokePlan(profile,workspace).revokeHash)
+  assert.equal(authorizeBoundTool(guard,'neopi_write',{path:'another.mjs'}).allowed,false)
+  assert.equal(authorizeBoundTool(guard,'neopi_edit',{path:'sample.mjs'}).allowed,false)
   assert.throws(()=>authority.guard('neopi_write',{path:'another.mjs'}),/permissions changed/)
  }finally{
   authority?.end()
