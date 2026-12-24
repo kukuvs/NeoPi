@@ -145,3 +145,20 @@ test('busy stop settles only on its original session and objective', {skip:integ
  h2.setSessionId('different-session');h2.fire('session_start',{reason:'startup'});h2.setIdle(true);h2.fire('agent_settled',{aborted:false})
  assert.equal(readJournal(h2.currentEntries()).graph.paused,false)
 })
+
+test('raw enqueue rejects native-invalid owner handles before touching the journal',{skip:integrationSkip},async()=>{
+ const h=harness(), state=await openGraph(h)
+ const request={action:'enqueue',objective:'pause-test',expectedRevision:state.revision,id:'root',taskRevision:1,
+  attempt:'run-root',owner:'worker',role:'reader',title:'Read text',prompt:'Read supplied text',
+  annotation:{id:'root',complexity:'T1',textOnly:true,workUnits:[{id:'unit',dependsOn:[]}]},review:'Independent text review.'}
+ const before=readJournal(h.entries).digest
+ for(const owner of ['worker','a-b-c-d-e','bad--name','Bad Name','under_score','x'.repeat(33),undefined]){
+  const out=await h.tool.execute('call',{request:{...request,owner}},undefined,undefined,h.ctx)
+  assert.equal(out.isError,true)
+  assert.match(out.details.error,/unique lower-kebab handle of 2-4 segments/)
+  assert.match(out.details.error,/role ID unchanged/)
+  assert.equal(readJournal(h.entries).digest,before)
+ }
+ const valid=await h.tool.execute('call',{request:{...request,owner:'text-reader'}},undefined,undefined,h.ctx)
+ assert.doesNotMatch(valid.details.error??'',/Invalid enqueue owner/)
+})

@@ -56,6 +56,10 @@ function dispatchRefusal(s: Journal): string | undefined {
 	if (!g.nativeCoverage) return "Legacy Task Graph cannot account for earlier native work. Settle it and open a new tracked objective.";
 }
 const mutation = (r: Request) => !["list", "get", "status", "history", "assess", "receipts"].includes(r.action);
+// Match getSubagentNameError at the native launch boundary without loading the
+// launch tool's runtime dependencies into journal inspection.
+const validQueueOwner = (owner: unknown): owner is string => typeof owner === "string" && owner.length <= 32 &&
+	owner.trim() === owner && /^[a-z][a-z0-9]*(?:-[a-z0-9]+){1,3}$/.test(owner);
 const planningHint = "Use task_graph assess for substantive multi-work plans: declare work-unit dependencies, exact ownership and reusable fact refs; pass minimal context. Justified indivisible work can stay with one suitable role. Advice never grants permission or changes a pin.";
 const substantive = (e: Event, previous: Journal) => ["open", "create", "evidence", "accept", "settle"].includes(e.action) ||
 	(e.action === "update" && !!(e.addCriteria || e.addDependencies || e.makeRequired ||
@@ -466,6 +470,10 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 				need(current(ctx) && !signal?.aborted && !ctx.signal?.aborted, "Task Graph requires a live coordinator session.");
 				const description = describeAction(params);
 				if (description) return result(description, {isError:"error" in description});
+				const raw = (params as { request?: { action?: unknown; owner?: unknown } } | undefined)?.request;
+				if (raw?.action === "enqueue") {
+					need(validQueueOwner(raw.owner), "Invalid enqueue owner. Retry with a unique lower-kebab handle of 2-4 segments, at most 32 characters (for example auth-scout or diff-reviewer). Keep the role ID unchanged.");
+				}
 				need(Check(taskToolSchema, params), "Invalid task request.");
 				const r = (params as { request: Request }).request;
 				const ownReconciliation = r.action === "enqueue" ? await reconcileReceipts(ctx) : undefined;

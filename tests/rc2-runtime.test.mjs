@@ -22,6 +22,20 @@ test('print mode reports a non-success terminal state even after a positive ackn
   assert.equal(next({type:'agent_end'}).error,accepted+' — incomplete')
  }
 })
+test('only embedded mixed-case noise in provider ciphertext is disambiguated',()=>{
+ const field=prefix=>'A'.repeat(160)+'-'+prefix+'B'.repeat(160)
+ const item={type:'reasoning',encrypted_content:field('Sk-')}
+ const packet={input:[item]}
+ assert.ok(inspectOutbound(packet,'openai').ok)
+ assert.equal(inspectOutbound(packet,'other').reason,'secret')
+ for(const value of [
+   {input:[{...item,encrypted_content:field('sk-')}]},
+   {input:[{...item,encrypted_content:'SK-'+'b'.repeat(300)}]},
+   {input:[{...item,summary:field('Sk-')}]},
+   {input:[{type:'message',content:[item]}]},
+   {messages:[{role:'user',content:field('SK-')}]}
+ ])assert.equal(inspectOutbound(value,'openai').reason,'secret')
+})
 test('one-shot adapter delegates only exact new file and cannot authorize edit',async t=>{
  const dir=mkdtempSync(resolve('.rc2-check-'))
  t.after(()=>rmSync(dir,{recursive:true,force:true}))

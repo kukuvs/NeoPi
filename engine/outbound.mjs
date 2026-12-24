@@ -67,17 +67,28 @@ export function outboundPlanHash({action,role,provider,model,instructionHash:has
   return createHash('sha256').update(JSON.stringify({schema:1,action,role,provider,model,instructionHash:hash})).digest('hex')
 }
 
-export function inspectOutbound(payload) {
+// Opaque provider ciphertext can contain a mixed-case key prefix by chance.
+// Keep the exact key prefix, other token families and all plaintext checks.
+function scanCiphertext(value) {
+  if(typeof value!=='string'||value.length<256||!/^[A-Za-z0-9_-]+={0,2}$/.test(value))return value
+  if(/sk-[A-Za-z0-9_-]{12,}/.test(value))return value
+  return value.replace(/(?<=[A-Za-z0-9_-]{80})\b(?:Sk|sK|SK)-(?=[A-Za-z0-9_-]{80})/g,'xxx')
+}
+
+export function inspectOutbound(payload,provider) {
   let data
   try { data = JSON.stringify(payload) } catch { return { ok:false, reason:'unserializable' } }
   if (data === undefined) return { ok:false, reason:'empty' }
+  const reasoning=new Set(provider==='openai'&&Array.isArray(payload?.input)
+    ?payload.input.filter(item=>item?.type==='reasoning'):[])
   const scan=(value)=>{
     if(typeof value==='string')return secret.test(value)?'secret':local.test(value)?'local_detail':null
     if(Array.isArray(value)){for(const item of value){const result=scan(item);if(result)return result}return null}
     if(value&&typeof value==='object'){
       for(const [key,item] of Object.entries(value)){
         const keyResult=scan(key);if(keyResult)return keyResult
-        const result=scan(item);if(result)return result
+        const ciphertext=reasoning.has(value)&&key==='encrypted_content'
+        const result=scan(ciphertext?scanCiphertext(item):item);if(result)return result
       }
     }
     return null
@@ -88,7 +99,7 @@ export function inspectOutbound(payload) {
 }
 
 export function isOutboundAllowed(payload, { profile, role, instructions, provider, model } = {}) {
-  const scan = inspectOutbound(payload)
+  const scan = inspectOutbound(payload,provider)
   if (!scan.ok) return scan
   if (!profile || !role || !instructions || !provider || !model) return { ok:false, reason:'no_consent' }
   const path = join(profile, 'outbound-policy.json')
@@ -128,7 +139,7 @@ function hasToolData(payload){
 
 export function assertOutboundAllowed(payload, options) {
   // A path mask must never hide a credential from the outbound gate.
-  if(inspectOutbound(payload).reason==='secret')throw Object.assign(Error('Outbound request blocked (secret)'),{code:'NEOPI_OUTBOUND_BLOCKED',reason:'secret'})
+  if(inspectOutbound(payload,options?.provider).reason==='secret')throw Object.assign(Error('Outbound request blocked (secret)'),{code:'NEOPI_OUTBOUND_BLOCKED',reason:'secret'})
   const clean=sanitizeOutboundPayload(payload)
   const result = isOutboundAllowed(clean, options)
   if (!result.ok) {
