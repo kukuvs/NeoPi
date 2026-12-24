@@ -73,8 +73,11 @@ export function preferReady(ranked, access) {
 
 // Relative model bands are advisory. Unknown models retain relevance ordering.
 export function modelCostBand(model) {
- const match = /^openai\/gpt-6-(luna|terra|sol|astra)$/i.exec(model)
- return match ? match[1].toLowerCase() : 'unknown'
+ const match = /^openai\/gpt-(5\.6|6|6\.1|6\.2)-(luna|terra|sol|astra)$/i.exec(model)
+ if (!match) return 'unknown'
+ const version = match[1], band = match[2].toLowerCase()
+ const known = {'5.6':['sol'], '6':['luna'], '6.1':['terra','sol'], '6.2':['sol','astra']}
+ return known[version].includes(band) ? band : 'unknown'
 }
 const bands = ['luna', 'terra', 'sol', 'astra']
 export function routingCostHint(model, task, complexity) {

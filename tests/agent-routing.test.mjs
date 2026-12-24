@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { join } from 'node:path'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { score } from '../engine/swarm/src/agents/ranking.mjs'
+import { score, modelCostBand } from '../engine/swarm/src/agents/ranking.mjs'
 
 const deps = process.env.NEOPI_TEST_NODE_MODULES ?? resolve('.qa/deps/node_modules')
 registerHooks({resolve(name, context, next) {
@@ -16,7 +16,7 @@ registerHooks({resolve(name, context, next) {
   }
 }})
 // Synthetic owner pins only. No installed profile is consulted.
-const fixtureModels = {'fixture-analyst':'openai/gpt-6-terra','fixture-review':'openai/gpt-6-sol',
+const fixtureModels = {'fixture-analyst':'openai/gpt-6.1-terra','fixture-review':'openai/gpt-6.2-sol',
   'fixture-document':'openai/gpt-6-luna','fixture-blocked':'openai/gpt-6-luna'}
 process.env.NEOPI_STUDIO_PINS = JSON.stringify(Object.fromEntries(
   Object.entries(fixtureModels).map(([n, model]) => [n, {model, thinking:'off'}])
@@ -76,7 +76,8 @@ test('promote comparable consented local route without adding tools', () => {
 
 test('cost preference is bounded by relevance, consent and authority', () => {
   const purpose = 'Extract facts from documents'
-  const model = (name, tier, extra = {}) => role(name, purpose, {defaultModel:`openai/gpt-6-${tier}`, ...extra})
+  const refs = {luna:'openai/gpt-6-luna',terra:'openai/gpt-6.1-terra',sol:'openai/gpt-6.2-sol',astra:'openai/gpt-6.2-astra'}
+  const model = (name, tier, extra = {}) => role(name, purpose, {defaultModel:refs[tier], ...extra})
   const expensive = model('a-sol','sol')
   const cheap = model('b-luna','luna')
   const analysis = model('c-terra','terra')
@@ -88,6 +89,15 @@ test('cost preference is bounded by relevance, consent and authority', () => {
   assert.equal(rankCapabilityRoutes([expensive,model('b-luna','luna',{tools:['read','admin']})], request('Extract facts'), ready)[0].role.name,'a-sol')
   assert.equal(rankCapabilityRoutes([expensive,model('b-luna','luna',{purpose:'Write tutorials',taskTypes:['Write tutorials'],competencies:['Write tutorials']})], request('Extract facts'), ready)[0].role.name,'a-sol')
   assert.equal(rankCapabilityRoutes([cheap], request('Extract facts'), ready)[0].model,'openai/gpt-6-luna')
+})
+
+test('model bands recognize pinned versions and leave unknown models unclassified', () => {
+  for (const [model, band] of [
+    ['openai/gpt-6-luna','luna'], ['openai/gpt-6.1-terra','terra'], ['openai/gpt-6.1-sol','sol'],
+    ['openai/gpt-6.2-sol','sol'], ['openai/gpt-6.2-astra','astra'], ['openai/gpt-5.6-sol','sol'],
+    ['openai/gpt-6.3-sol','unknown'], ['other/gpt-6.2-sol','unknown'], ['openai/gpt-6-astra','unknown'],
+    ['openai/gpt-6.2-sol:high','unknown'], ['test/model','unknown'],
+  ]) assert.equal(modelCostBand(model),band,model)
 })
 
 test('different intents do not match on shared subject alone', () => {
