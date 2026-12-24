@@ -115,10 +115,60 @@ export function registerTeamTools(pi, invoke, approveRole) {
         rev = r.details?.revision
       }
       r = await run(call, { action: 'schedule', objective: args.objective, expectedRevision: rev, enabled: true, width: args.width ?? Math.min(8, packets.length) }, signal, ctx)
-      return r.isError ? r : response({ objective: args.objective, scheduled: true, revision: r.details?.revision, swarm: r.details?.swarm, ...(held.size ? { held: [...held], blocked } : {}), ...(recovered.length ? { recovered } : {}), note: 'Wait for automatic results without polling. When all arrive use task_graph receipts once, team_review each verified child, then team_finish. Held tasks require resolution.' })
+      return r.isError ? r : response({ objective: args.objective, scheduled: true, revision: r.details?.revision, swarm: r.details?.swarm, ...(held.size ? { held: [...held], blocked } : {}), ...(recovered.length ? { recovered } : {}), note: 'Wait for automatic results without polling. When all arrive use task_graph receipts once, team_review each verified child, then team_review the root objective against completion and decision, then team_finish. Held tasks require resolution.' })
     } catch (e) { return response({ error: e instanceof Error ? e.message : 'Team execution failed.' }, true) }
   } })
   pi.registerTool({ name: 'team_status', label: 'Team status', description: 'Read current or selected objective state and asynchronous Swarm progress.', parameters: { type: 'object', additionalProperties: false, properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } } }, async execute(call, args, signal, _update, ctx) { return run(call, { action: 'status', ...(args.objective ? { objective: args.objective } : {}) }, signal, ctx) } })
   pi.registerTool({ name: 'team_review', label: 'Review team result', description: 'Record an independent review using exact observed proof references for a task revision and artifact. The coordinator reads the current graph revision.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'id', 'taskRevision', 'artifact', 'reason', 'proofs'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, taskRevision: { type: 'integer', minimum: 0 }, artifact: str(160), reason: str(240), proofs: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['evidence', 'kind', 'target', 'status', 'ref'], properties: { evidence: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, kind: { enum: ['criterion', 'result'] }, target: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, status: { const: 'pass' }, ref: str(160) } } } } }, async execute(call, args, signal, _update, ctx) { const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx); return s.isError ? s : run(call, { action: 'review', expectedRevision: s.details?.revision, ...args }, signal, ctx) } })
-  pi.registerTool({ name: 'team_finish', label: 'Finish team objective', description: 'Record the final verified objective outcome and user-facing summary. The coordinator reads the current graph revision.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'outcome', 'summary'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, outcome: { enum: ['SUCCESS', 'PARTIAL', 'BLOCKED'] }, summary: str(2400), blocker: { type: 'object', additionalProperties: false, required: ['kind', 'ref', 'reason', 'nextInput'], properties: { kind: { enum: ['user_input', 'authority', 'execution', 'check'] }, ref: str(160), reason: str(240), nextInput: str(240) } } } }, async execute(call, args, signal, _update, ctx) { const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx); return s.isError ? s : run(call, { action: 'finish', expectedRevision: s.details?.revision, ...args }, signal, ctx) } })
+  pi.registerTool({
+    name: 'team_finish', label: 'Finish team objective',
+    description: 'Record a verified objective outcome. SUCCESS first checks whether the root still needs review. When review is required, use team_review with observed evidence, then retry finish.',
+    parameters: { type: 'object', additionalProperties: false, required: ['objective', 'outcome', 'summary'], properties: {
+      objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
+      outcome: { enum: ['SUCCESS', 'PARTIAL', 'BLOCKED'] }, summary: str(2400),
+      blocker: { type: 'object', additionalProperties: false, required: ['kind', 'ref', 'reason', 'nextInput'], properties: {
+        kind: { enum: ['user_input', 'authority', 'execution', 'check'] }, ref: str(160), reason: str(240), nextInput: str(240)
+      } }
+    } },
+    async execute(call, args, signal, _update, ctx) {
+      const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx)
+      if (s.isError) return s
+      const state = s.details
+      // The convenience open creates a root with the objective ID. Check the
+      // current graph before attempting a terminal transition.
+      if (args.outcome === 'SUCCESS' && state?.complete === false) {
+        if (state.active > 0 || state.unresolved?.length || state.unresolvedMore) return response({
+          finished: false, status: 'executions_unresolved', objective: args.objective,
+          revision: state.revision, active: state.active, unresolved: state.unresolved,
+          next: 'Wait for native results and resolve outstanding dispatches using team_status before reviewing or finishing.'
+        })
+        const root = state.open?.find(t => t.id === args.objective)
+        if (!root) return response({ finished: false, status: 'open_work', objective: args.objective,
+          revision: state.revision, open: state.open, unresolved: state.unresolved, pendingChecks: state.pendingChecks,
+          next: 'Resolve the open work shown by team_status before retrying SUCCESS.' })
+        const current = await run(call, { action: 'get', objective: args.objective, id: root.id }, signal, ctx)
+        if (current.isError) return current
+        const packet = current.details?.packet
+        if (!packet || !Number.isSafeInteger(packet.revision)) return response({
+          finished: false, status: 'refresh_required', objective: args.objective,
+          next: 'Read team_status and the root task before retrying.' })
+        const details = { id: packet.id, taskRevision: packet.revision, artifact: packet.artifact,
+          outputs: packet.outputs, criteria: packet.criteria }
+        if (root.waitingFor?.length || ['BLOCKED', 'FAILED', 'CANCELLED', 'RUNNING', 'PENDING'].includes(packet.state) ||
+            ['BLOCKED', 'FAILED', 'CANCELLED', 'RUNNING', 'PENDING'].includes(root.state)) {
+          return response({ finished: false, status: 'open_work', objective: args.objective,
+            revision: current.details?.revision ?? state.revision, root: details, waitingFor: root.waitingFor ?? [],
+            next: 'Resolve and accept the prerequisite tasks before reviewing the root.' })
+        }
+        return response({ finished: false, status: 'root_review_required', objective: args.objective,
+          revision: current.details?.revision ?? state.revision, root: details,
+          next: packet.artifact
+            ? 'The root already has an artifact. Record current observed evidence for each missing criterion/result with task_graph evidence, then accept the root with its exact passing evidence IDs.'
+            : 'Review the combined result against each root criterion and output. Call team_review with this id and taskRevision, an observed artifact reference, reason, and a distinct observed pass proof for each criterion/result. Retry team_finish SUCCESS only after acceptance.',
+          ...(packet.artifact ? { evidence: (packet.evidence ?? []).filter(e => e.taskRevision === packet.revision && e.artifact === packet.artifact) } : {})
+        })
+      }
+      return run(call, { action: 'finish', expectedRevision: state?.revision, ...args }, signal, ctx)
+    }
+  })
 }

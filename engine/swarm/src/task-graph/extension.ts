@@ -25,7 +25,7 @@ import { swarmPreflight } from "./swarm-preflight.ts";
 import { needsSwarmRoute } from "./dispatch-gate.ts";
 import { getSpawnWidthLimit, getLiveSlotCount, onSpawnCapacityAvailable } from "../runtime/spawn-width.ts";
 import { assessPlanning, compactPlanning, readPlanningCatalog, type PlanningCatalog } from "./planning-adapter.ts";
-import { isGateHoldCode, taskToolSchema, type Event, type GateHoldCode, type GateReserve, type Request, type Transition, type SwarmQueue } from "./schema.ts";
+import { isGateHoldCode, taskToolSchema, taskActionIndex, describeAction, type Event, type GateHoldCode, type GateReserve, type Request, type Transition, type SwarmQueue } from "./schema.ts";
 import { approveRole } from "../../../extensions/neopi-welcome.ts";
 import { registerTeamTools } from "../../../team-tools.mjs";
 
@@ -464,6 +464,8 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 			let hint: ((message: string) => unknown) | undefined;
 			try {
 				need(current(ctx) && !signal?.aborted && !ctx.signal?.aborted, "Task Graph requires a live coordinator session.");
+				const description = describeAction(params);
+				if (description) return result(description, {isError:"error" in description});
 				need(Check(taskToolSchema, params), "Invalid task request.");
 				const r = (params as { request: Request }).request;
 				const ownReconciliation = r.action === "enqueue" ? await reconcileReceipts(ctx) : undefined;
@@ -643,7 +645,8 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 	pi.registerTool({
 		name: TASK_GRAPH_TOOL_NAME, label: "Task Graph", exposure: "model-only",
 		...packetGuidance,
-		parameters: taskToolSchema,
+		description: "Branch-local graph. Prefer team_execute, then after all workers return use request {action:'receipts',objective} once. Check verified, stale and unresolved. Use team_review on each verified child and the root before team_finish. For low-level actions obtain their exact fields via request {action:'describe',operation:'action name'}. Every mutation requires its current revision and full validation.",
+		parameters: taskActionIndex,
 		async execute(call, params, signal, _onUpdate, ctx) { return taskGraphExecute(call, params, signal, ctx); },
 	});
 	registerTeamTools(pi, (call, params, signal, ctx) => taskGraphExecute(call, params, signal, ctx), approveRole);

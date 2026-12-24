@@ -81,6 +81,20 @@ const review = cmd("review", { ...task, taskRevision, artifact: Ref, reason: tex
 	proofs: list(obj({ evidence: Id, kind: T.Union([T.Literal("criterion"), T.Literal("result")]),
 		target: Id, status: T.Literal("pass"), ref: Ref }), 12, 1) });
 export const taskToolSchema = obj({ request: T.Union([root, create, update, attempt, withdraw, check, accept, review, receipts, reconcile, finish, status, get, page, history, assess, enqueueRequest, swarmControl, budgetAdjust]) });
+// The full discriminated union is the authoritative validator. Advertise the
+// action index instead of paying for every low-level packet on every turn.
+const actionSchemas = new Map<string, TSchema>(taskToolSchema.properties.request.anyOf.map(item => [item.properties.action.const, item]));
+export const taskActionIndex = obj({ request: T.Object({
+ action: T.String({enum:[...actionSchemas.keys(),"describe"]}),
+ objective: T.Optional(Id), id:T.Optional(Id), operation:T.Optional(T.String({maxLength:40})),
+}, { additionalProperties:true }) });
+export function describeAction(input:unknown) {
+ const req=(input as {request?:Record<string,unknown>})?.request;
+ if(req?.action!=="describe")return undefined;
+ const schema=typeof req.operation==="string"?actionSchemas.get(req.operation):undefined;
+ if(!schema||Object.keys(req).length!==2||Object.keys(input as object).length!==1)return {error:"Use request {action:'describe',operation:'action name'}."};
+ return {request:schema};
+}
 export type Request = Static<typeof taskToolSchema>["request"];
 export type EnqueueRequest = Extract<Request, { action: "enqueue" }>;
 export type Packet = Static<typeof root>["packet"];

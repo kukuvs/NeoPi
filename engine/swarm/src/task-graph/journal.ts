@@ -56,12 +56,15 @@ export function eligibleAssistant(branch: Branch, mode: GateReserve["mode"], ass
 	if (last?.id !== assistant) return false;
 	const calls = last.message.content.filter(c => c.type === "toolCall");
 	if (mode === "natural") return last.message.stopReason === "stop" && calls.length === 0;
-	const request = calls[0]?.arguments?.request as { action?: unknown; outcome?: unknown } | undefined;
-	if (!["stop", "toolUse"].includes(last.message.stopReason) || calls.length !== 1 || calls[0].name !== TASK_GRAPH_TOOL_NAME ||
-		request?.action !== "finish" || request.outcome !== "SUCCESS") return false;
+	if (!["stop", "toolUse"].includes(last.message.stopReason) || calls.length !== 1) return false;
+	const call = calls[0];
+	const args = call.arguments as { request?: { action?: unknown; outcome?: unknown }; outcome?: unknown } | undefined;
+	const graphFinish = call.name === TASK_GRAPH_TOOL_NAME && args?.request?.action === "finish" && args.request.outcome === "SUCCESS";
+	const teamFinish = call.name === "team_finish" && args?.outcome === "SUCCESS";
+	if (!graphFinish && !teamFinish) return false;
 	const tail = branch.slice(branch.findIndex(e => e.id === assistant) + 1).filter(e => e.type === "message");
 	const m = tail[0]?.message;
-	return tail.length === 1 && m?.role === "toolResult" && m.toolCallId === calls[0].id && m.toolName === TASK_GRAPH_TOOL_NAME &&
+	return tail.length === 1 && m?.role === "toolResult" && m.toolCallId === call.id && m.toolName === call.name &&
 		m.isError && (m.details as { denied?: unknown } | undefined)?.denied === "open_work";
 }
 export function freshMilestones(g: Graph, a: Automatic, seen = a.firstSeen): string[] {

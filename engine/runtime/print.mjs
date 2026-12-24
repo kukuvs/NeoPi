@@ -3,29 +3,53 @@ import {createInterface} from 'node:readline'
 
 // Pi's print mode exits at the first idle turn. In a team run that can be the
 // coordinator's initial acknowledgement, while the actual job is still running.
+function settledAssessment(data){
+  if(!data||data.active!==0||!Array.isArray(data.unresolved)||data.unresolved.length||
+    data.unresolvedMore!==0||data.pendingChecks!==false)return false
+  if(['outstanding','pending','unsettled'].some(key=>typeof data[key]==='number'&&data[key]>0))return false
+  const swarm=data.swarm
+  return !swarm||!['active','unsettled','ready','waiting'].some(key=>typeof swarm[key]==='number'&&swarm[key]>0)
+}
 export function printState(){
-  let scheduled=false,terminal=false,summary='',text='',failed=false
+  let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment
   return event=>{
     if(event.type==='response' && event.id==='print' && !event.success)return {error:'Prompt rejected'}
+    // Any new tool activity can be a recovery or automatic continuation.
+    if(event.type==='agent_start'||event.type==='tool_execution_start')idleAssessment=undefined
     if(event.type==='message_end'&&event.message?.role==='assistant'){
       if(['error','aborted'].includes(event.message.stopReason))failed=true
       const value=event.message.content?.filter(x=>x.type==='text').map(x=>x.text).join('\n')
       if(value)text=value
     }
-    if(event.type==='tool_execution_end'&&!event.isError){
+    if(event.type==='tool_execution_end'){
       const data=event.result?.details
-      if(event.toolName==='team_execute'&&data?.scheduled===true)scheduled=true
-      if(event.toolName==='task_graph'&&data?.swarm?.active>0)scheduled=true
-      if(['team_finish','task_graph'].includes(event.toolName)&&typeof data?.summary==='string'&&['SUCCESS','BLOCKED','PARTIAL','FAILED'].includes(data.accepted)){
-        terminal=true
-        summary=data.accepted==='SUCCESS'?data.summary:data.accepted+' — '+data.summary
-        if(data.accepted!=='SUCCESS')failed=data.accepted
+      idleAssessment=undefined
+      if(!event.isError){
+        if(event.toolName==='team_execute'&&data?.scheduled===true)scheduled=true
+        if(event.toolName==='task_graph'&&data?.swarm?.active>0)scheduled=true
+        if(['team_finish','task_graph'].includes(event.toolName)&&typeof data?.summary==='string'&&['SUCCESS','BLOCKED','PARTIAL','FAILED'].includes(data.accepted)){
+          terminal=true
+          summary=data.accepted==='SUCCESS'?data.summary:data.accepted+' — '+data.summary
+          if(data.accepted!=='SUCCESS')failed=data.accepted
+        }
+      }
+      const denied=['team_finish','task_graph'].includes(event.toolName)&&data?.denied==='open_work'
+      const status=!event.isError&&['team_status','task_graph'].includes(event.toolName)&&typeof data?.complete==='boolean'
+      if(denied||status&&data.active>0)scheduled=true
+      if((denied||scheduled&&status)&&settledAssessment(data)){
+        idleAssessment=denied?'finish_denied':'status_settled'
       }
     }
     if(event.type!=='agent_end')return
     if(typeof failed==='string')return {error:summary}
     if(failed)return {error:'NeoPi model request failed or was cancelled'}
-    if(scheduled&&!terminal)return
+    if(terminal)return {text:summary||text}
+    // agent_end follows the settle/continuation decision. Do not treat a
+    // refused finish or a settled worker as an accepted final result.
+    if(idleAssessment)return {error:idleAssessment==='finish_denied'
+      ?'NeoPi stopped with an unfinished objective after finish was refused'
+      :'NeoPi stopped after worker settlement without a recorded final outcome'}
+    if(scheduled)return
     return summary||text?{text:summary||text}:{error:'No final text received'}
   }
 }

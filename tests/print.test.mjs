@@ -21,3 +21,48 @@ test('plain responses finish at idle and failed requests never return stale text
  next({type:'message_end',message:{role:'assistant',stopReason:'error'}})
  assert.ok(next(end).error)
 })
+test('refused finish with settled work fails at idle instead of waiting indefinitely',()=>{
+ const next=printState()
+ next(tool('team_execute',{scheduled:true}))
+ next({...tool('team_finish',{denied:'open_work',active:0,unresolved:[],unresolvedMore:0,pendingChecks:false,complete:false}),isError:true})
+ assert.match(next(end).error,/unfinished objective/)
+})
+test('refused finish waits when work or delivery is still outstanding',()=>{
+ for(const extra of [{active:1},{unresolved:[1]},{unresolvedMore:1},{pendingChecks:true},{swarm:{unsettled:1}},{outstanding:1}]){
+  const next=printState()
+  next(tool('team_execute',{scheduled:true}))
+  next({...tool('team_finish',{denied:'open_work',active:0,unresolved:[],unresolvedMore:0,pendingChecks:false,...extra}),isError:true})
+  assert.equal(next(end),undefined)
+ }
+})
+test('recovery after refused finish is allowed to continue and finish',()=>{
+ const next=printState()
+ next(tool('team_execute',{scheduled:true}))
+ next({...tool('team_finish',{denied:'open_work',active:0,unresolved:[],unresolvedMore:0,pendingChecks:false}),isError:true})
+ next({type:'tool_execution_start',toolName:'task_graph'})
+ next(tool('task_graph',{revision:2}))
+ assert.equal(next(end),undefined)
+ next(tool('team_finish',{accepted:'PARTIAL',summary:'partial result'}))
+ assert.deepEqual(next(end),{error:'PARTIAL — partial result'})
+})
+test('confirmed worker settlement without a finish reports incomplete at idle',()=>{
+ const next=printState()
+ next(tool('team_execute',{scheduled:true}))
+ next(tool('team_status',{active:0,unresolved:[],unresolvedMore:0,pendingChecks:false,complete:false,
+  swarm:{active:0,unsettled:0,ready:0,waiting:0}}))
+ assert.match(next(end).error,/without a recorded final outcome/)
+})
+test('unsettled or unconfirmed status does not end a scheduled run',()=>{
+ for(const data of [{active:0},{active:0,unresolved:[],unresolvedMore:0,pendingChecks:false,complete:false,swarm:{unsettled:1}}]){
+  const next=printState()
+  next(tool('team_execute',{scheduled:true}))
+  next(tool('team_status',data))
+  assert.equal(next(end),undefined)
+ }
+})
+test('a refused finish with live work never returns stale assistant text',()=>{
+ const next=printState()
+ next(text('premature'))
+ next({...tool('task_graph',{denied:'open_work',active:1,unresolved:[1],unresolvedMore:0,pendingChecks:false}),isError:true})
+ assert.equal(next(end),undefined)
+})

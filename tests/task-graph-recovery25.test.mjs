@@ -47,3 +47,35 @@ test('only clean typed preflight failures are eligible for bounded read-only rec
  task.attempts.push({id:'older',withdrawn:'Not started'})
  assert.equal(capacityRecovery(g,q),undefined)
 })
+
+test('denied finish continuation requires the exact matching graph or team finish result', async()=>{
+ const {eligibleAssistant}=await import('../engine/swarm/src/task-graph/journal.ts')
+ const call={type:'toolCall',id:'call',name:'team_finish',arguments:{objective:'demo',outcome:'SUCCESS'}}
+ const assistant={type:'message',id:'assistant',message:{role:'assistant',stopReason:'toolUse',content:[call]}}
+ const result={type:'message',id:'result',message:{role:'toolResult',toolCallId:'call',toolName:'team_finish',isError:true,details:{denied:'open_work'}}}
+ const eligible=(a=assistant,r=result)=>eligibleAssistant([a,r],'denied_finish','assistant')
+ assert.equal(eligible(),true)
+ for(const change of [{toolName:'task_graph'},{toolCallId:'other'},{isError:false},{details:{denied:'other'}}])
+  assert.equal(eligible(assistant,{...result,message:{...result.message,...change}}),false)
+ assert.equal(eligible({...assistant,message:{...assistant.message,content:[{...call,arguments:{objective:'demo',outcome:'PARTIAL'}}]}}),false)
+ assert.equal(eligible({...assistant,message:{...assistant.message,content:[call,{...call,id:'sibling'}]}}),false)
+ const graphCall={...call,name:'task_graph',arguments:{request:{action:'finish',outcome:'SUCCESS'}}}
+ const graphAssistant={...assistant,message:{...assistant.message,content:[graphCall]}}
+ assert.equal(eligible(graphAssistant,{...result,message:{...result.message,toolName:'task_graph'}}),true)
+ assert.equal(eligible(graphAssistant,result),false)
+ assert.equal(eligibleAssistant([assistant,result,{type:'message',id:'extra',message:{role:'toolResult'}}],'denied_finish','assistant'),false)
+})
+test('compact graph index retains exact per-action validation and bounded schema inspection',async()=>{
+ const {taskToolSchema,taskActionIndex,describeAction}=await import('../engine/swarm/src/task-graph/schema.ts')
+ const {Check}=await import('typebox/value')
+ assert.ok(JSON.stringify(taskActionIndex).length*10<JSON.stringify(taskToolSchema).length)
+ for(const schema of taskToolSchema.properties.request.anyOf){
+  const operation=schema.properties.action.const
+  assert.deepEqual(describeAction({request:{action:'describe',operation}}).request,schema)
+ }
+ const request={request:{action:'receipts',objective:'demo'}}
+ assert.ok(Check(taskActionIndex,request)&&Check(taskToolSchema,request))
+ assert.equal(describeAction(request),undefined)
+ assert.ok(!Check(taskToolSchema,{request:{action:'finish',objective:'demo'}}))
+ assert.ok(describeAction({request:{action:'describe',operation:'__proto__'}}).error)
+})
