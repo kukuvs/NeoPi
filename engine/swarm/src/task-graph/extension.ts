@@ -171,7 +171,7 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 			capacity, cwd: () => ctx.cwd,
 			append: event => {
 				const state = read(ctx);
-				append(ctx, state, event.action === "attempt" || event.action === "withdraw" ? { ...event, expectedRevision: state.revision } : event);
+				append(ctx, state, event.action === "attempt" || event.action === "withdraw" || event.action === "enqueue" ? { ...event, expectedRevision: state.revision } : event);
 			},
 				launch: async q => {
 				let packet;

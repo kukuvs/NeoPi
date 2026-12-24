@@ -5,7 +5,7 @@ import { isOutboundAllowed, resolveOutboundInstructions } from './outbound.mjs'
 const str = (maxLength) => ({ type: 'string', minLength: 1, maxLength, pattern: '\\S' })
 const item = { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, text: str(240) } }
 const task = { type: 'object', additionalProperties: false, required: ['role', 'prompt'], properties: {
-  role: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, prompt: str(2700), title: str(90), owner: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
+  role: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, alternatives: { type: 'array', maxItems: 3, items: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } }, prompt: str(2700), title: str(90), owner: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
   dependencies: { description:'Use task-1, task-2, etc. in array order. Each must reference another task in this plan.', type: 'array', maxItems: 8, items: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } },
 } }
 const response = (data, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(data) }], details: data, ...(isError ? { isError: true } : {}) })
@@ -53,7 +53,22 @@ export function registerTeamTools(pi, invoke, approveRole) {
     objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, goal: str(480), scope: str(480), tasks: { type: 'array', minItems: 1, maxItems: 8, items: task }, width: { type: 'integer', minimum: 1, maximum: 8 }
   } }, async execute(call, args, signal, _update, ctx) {
     try {
-      const roles = args.tasks.map(t => t.role)
+      // Validate dependencies before any graph mutation, and select only explicitly
+      // supplied alternatives whose own model and outbound consent pass preflight.
+      const dependencies = args.tasks.map((_, i) => taskDependencies(args.tasks, i))
+      const selected = args.tasks.map(t => ({ ...t }))
+      const recovered = []
+      for (let i = 0; i < selected.length; i++) {
+        const t = selected[i]
+        if (!consentPreflight([t.role], ctx).length) continue
+        for (const role of [...new Set(t.alternatives ?? [])]) {
+          if (role === t.role || consentPreflight([role], ctx).length) continue
+          recovered.push({ task: `task-${i + 1}`, from: t.role, to: role })
+          t.role = role
+          break
+        }
+      }
+      const roles = selected.map(t => t.role)
       let blocked = consentPreflight(roles, ctx)
       if (blocked.length && approveRole && ctx?.hasUI && process.env.NEOPI_INTERACTIVE === '1' &&
           !process.env.PI_SUBAGENT_AGENT && blocked.every(x => x.reason === 'no_consent' && /^[a-z][a-z0-9-]{0,47}$/.test(x.role) && !['coordinator','memory-editor'].includes(x.role))) {
@@ -67,18 +82,29 @@ export function registerTeamTools(pi, invoke, approveRole) {
         blocked = consentPreflight(roles, ctx)
       }
       if (signal?.aborted) return response({error:'Cancelled before team launch.'},true)
-      if (blocked.length) {
+      const unavailable = new Set(blocked.map(x => x.role))
+      const held = new Set(selected.flatMap((t, i) => unavailable.has(t.role) ? [`task-${i + 1}`] : []))
+      // A dependent task cannot run until its prerequisites have been accepted.
+      for (let changed = true; changed;) {
+        changed = false
+        dependencies.forEach((deps, i) => {
+          const id = `task-${i + 1}`
+          if (!held.has(id) && deps.some(d => held.has(d))) { held.add(id); changed = true }
+        })
+      }
+      if (held.size === selected.length) {
         const rows = blocked.map(x => x.provider ? `${x.role} (${x.provider}/${x.model}: ${x.reason})` : `${x.role} (${x.reason})`).join(', ')
-        return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. Stop here and report the exact issue. Do not create a blocker graph, evidence or a resume command. No team graph changes were made. For no_consent use /permissions <role> and retry only after owner approval. For unavailable models check /login and /model.`, blocked }, true)
+        return response({ error: `Team was not started. Outbound consent preflight failed for: ${rows}. No team graph changes were made. For no_consent use /permissions <role> and retry only after owner approval. For unavailable models check /login and /model.`, blocked }, true)
       }
       const status = await run(call, { action: 'status' }, signal, ctx); const revision = status.details?.revision ?? 0
-      const packets = args.tasks.map((t, i) => ({ ...t, dependencies:taskDependencies(args.tasks,i), id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
+      const packets = selected.map((t, i) => ({ ...t, dependencies:dependencies[i], id: `task-${i + 1}`, owner: t.owner ?? `team-${i + 1}`, title: t.title ?? `Task ${i + 1}`, goal: t.prompt.slice(0, 480), scope: args.scope ?? 'Use the supplied task text; no files are required.', outputs: [{ id: 'result', text: 'A concise result with evidence and any uncertainty.' }], criteria: [{ id: 'coverage', text: 'Address the assigned task and distinguish observed facts from assumptions.' }], constraints: [], inputs: [] }))
       const children = packets.map(t => ({ id: t.id, title: t.title, description: t.prompt.slice(0, 480), goal: t.goal, scope: t.scope, constraints: [], inputs: [], outputs: t.outputs, criteria: t.criteria, parent: args.objective, dependencies: t.dependencies ?? [], required: true, reason: 'Assigned by coordinator for this objective.' }))
       const rootGoal = args.goal
       let r = await run(call, { action: 'open', objective: args.objective, expectedRevision: revision, packet: { id: args.objective, title: rootGoal.slice(0, 90), description: rootGoal.slice(0, 480), goal: rootGoal, scope: args.scope ?? 'Use the supplied task text; no files are required.', constraints: [], inputs: [], outputs: [{ id: 'decision', text: 'A supported combined result.' }], criteria: [{ id: 'completion', text: 'Required task results are independently checked and accurately summarized.' }] }, children }, signal, ctx)
       if (r.isError) return r
       let rev = r.details?.revision
       for (const t of packets) {
+        if (held.has(t.id)) continue
         // enqueue reserves the attempt. A separate assignment blocks scheduled dispatch.
         const fresh = await run(call, { action: 'get', id: t.id, objective: args.objective }, signal, ctx)
         if (fresh.isError) return fresh
@@ -89,7 +115,7 @@ export function registerTeamTools(pi, invoke, approveRole) {
         rev = r.details?.revision
       }
       r = await run(call, { action: 'schedule', objective: args.objective, expectedRevision: rev, enabled: true, width: args.width ?? Math.min(8, packets.length) }, signal, ctx)
-      return r.isError ? r : response({ objective: args.objective, scheduled: true, revision: r.details?.revision, swarm: r.details?.swarm, note: 'Swarm runs asynchronously; use team_status for observed results.' })
+      return r.isError ? r : response({ objective: args.objective, scheduled: true, revision: r.details?.revision, swarm: r.details?.swarm, ...(held.size ? { held: [...held], blocked } : {}), ...(recovered.length ? { recovered } : {}), note: 'Swarm runs asynchronously; use team_status for observed results. Held tasks remain unassigned until their blockers are resolved.' })
     } catch (e) { return response({ error: e instanceof Error ? e.message : 'Team execution failed.' }, true) }
   } })
   pi.registerTool({ name: 'team_status', label: 'Team status', description: 'Read current or selected objective state and asynchronous Swarm progress.', parameters: { type: 'object', additionalProperties: false, properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } } }, async execute(call, args, signal, _update, ctx) { return run(call, { action: 'status', ...(args.objective ? { objective: args.objective } : {}) }, signal, ctx) } })

@@ -1,7 +1,6 @@
 import { dispatchSettled, mandatory, taskState, type Graph, type Task } from "./graph.ts";
 import type { Event, SwarmQueue } from "./schema.ts";
-import { isConfirmedNotStarted } from "../runtime/launch-failure.ts";
-import { AdmissionRefusedError } from "../runtime/admission-refusal.ts";
+import { capacityRecovery, classifyLaunchFailure } from "./recovery-policy.ts";
 
 export interface SwarmStatus {
 	ready: number;
@@ -109,6 +108,7 @@ export interface SwarmPumpServices {
 export function createSwarmPump(services: SwarmPumpServices) {
 	let closed = false, requested = false, pumping = false;
 	const active = new Set<string>();
+	const timers = new Set<ReturnType<typeof setTimeout>>();
 	const wake = () => { if (!closed) { requested = true; void pump(); } };
 	const settle = (q: SwarmQueue, completion: Promise<unknown>, usage?: () => { toolCalls: number; elapsedMs: number; tokens: number; contextPercent: number; resultBytes: number; retries: number; stagnationCalls: number } | undefined) => {
 		completion.catch(services.fault).finally(async () => {
@@ -179,14 +179,26 @@ export function createSwarmPump(services: SwarmPumpServices) {
 						active.delete(key);
 						if (closed) continue;
 						services.fault(error);
-						const notStarted = isConfirmedNotStarted(error) || error instanceof AdmissionRefusedError;
+						const failure = classifyLaunchFailure(error);
 						try {
 							const graph = services.get(), attempt = graph?.tasks.find(t => t.id === q.id)?.attempts.find(a => a.id === q.attempt);
 							if (graph?.objective !== q.objective || !attempt) continue;
-							if (notStarted && !attempt.binding && !attempt.withdrawn) services.append({ action: "withdraw", objective: q.objective, expectedRevision: q.expectedRevision, id: q.id, attempt: q.attempt, reason: "Native dispatch confirmed not started." });
+							if (failure.notStarted && !attempt.binding && !attempt.withdrawn) services.append({ action: "withdraw", objective: q.objective, expectedRevision: q.expectedRevision, id: q.id, attempt: q.attempt, reason: "Native dispatch confirmed not started." });
 							services.append({ action: "swarm_hold", id: q.id, attempt: q.attempt,
-								reason: `Launch ${notStarted ? "not started" : "uncertain"}: ${String(error).slice(0, 400)}` });
-							if (notStarted) wake();
+								reason: failure.retry ? "CAPACITY: native admission refused before launch." : `${failure.code}: inspect native state before recovery.` });
+							if (failure.retry && capacityRecovery(services.get(), q)) {
+								const timer = setTimeout(() => {
+									timers.delete(timer);
+									if (closed) return;
+									try {
+										const next = capacityRecovery(services.get(), q);
+										if (next) services.append(next);
+									} catch (cause) { services.fault(cause); }
+									wake();
+								}, 500 * graph.tasks.find(t => t.id === q.id)!.attempts.length);
+								timers.add(timer);
+							}
+							wake();
 						} catch (holdError) { services.fault(holdError); }
 					}
 				}
@@ -196,5 +208,5 @@ export function createSwarmPump(services: SwarmPumpServices) {
 		} catch (error) { services.fault(error); }
 		finally { pumping = false; if (requested && !closed) void pump(); }
 	}
-	return { request: wake, close() { closed = true; requested = false; }, };
+	return { request: wake, close() { closed = true; requested = false; for (const timer of timers) clearTimeout(timer); timers.clear(); }, };
 }
