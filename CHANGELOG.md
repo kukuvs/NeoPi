@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0-rc.4
+
+- Keep approved isolated checks visible to the Swarm coordinator. Verify saved scripts with the available check before accepting them.
+
 ## 3.3.0-rc.3
 
 - Recognize pinned versioned OpenAI model identifiers when comparing route costs. Keep unfamiliar models unclassified.
