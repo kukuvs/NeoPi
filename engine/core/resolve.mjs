@@ -30,7 +30,10 @@ export function selectScopes({prompt='',role='coordinator',tool='',args}){
   assert([prompt,role,tool].every(x=>typeof x==='string'))
   const serialized=JSON.stringify(args??{})
   assert(serialized && serialized.length+prompt.length<=1000000,'Input too large for policy classification')
-  const s=[prompt,role,tool,serialized].join(' ').normalize('NFKC').toLowerCase()
+  // A generated connector id is opaque. Classify its actual operation,
+  // retaining the prompt, role, owner rules and mandatory authorization.
+  const signalTool=/^neopi_connector_[a-f0-9]{16}$/.test(tool)&&['ssh','shell','mcp','web'].includes(args?.operation)?'':tool
+  const s=[prompt,role,signalTool,serialized].join(' ').normalize('NFKC').toLowerCase()
   const scopes=new Set(['core'])
   for(const [id,re] of signals)if(re.test(s))scopes.add(id)
   if(role!=='coordinator')scopes.add('delegation')

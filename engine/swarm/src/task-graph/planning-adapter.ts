@@ -1,28 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getCapabilityCatalog } from "../agents/capability-catalog.ts";
-import { getEffectiveAgentDefinitions } from "../agents/definitions.ts";
-import { assertCapabilityDefinition } from "../launch/capability-binding.ts";
 import { mandatory, need, taskState, waitingAssignments, type Graph } from "./graph.ts";
 import { evaluatePlanning, type PlanningNotes, type PlanningRole, type PlanningTask } from "./planning.ts";
 import { MAX_TASKS, type PlanningAnnotation } from "./schema.ts";
 
+export { readPlanningCatalog } from "../agents/capability-catalog.ts";
 export type PlanningCatalog = (ctx: ExtensionContext, names: readonly string[]) => readonly PlanningRole[] | Promise<readonly PlanningRole[]>;
-
-export const readPlanningCatalog: PlanningCatalog = (ctx, names) => {
-	const requested = new Set(names);
-	const entries = getCapabilityCatalog({ cwd: ctx.cwd, callerAgent: null, callerSpawnable: true })
-		.filter(entry => requested.has(entry.name) && entry.spawnable);
-	if (!entries.length) return [];
-	const definitions = new Map(getEffectiveAgentDefinitions(ctx.cwd).filter(d => requested.has(d.name)).map(d => [d.name, d]));
-	const available = new Set(ctx.modelRegistry.getAvailable().map(m => `${m.provider}/${m.id}`));
-	return entries.flatMap(entry => {
-		const definition = definitions.get(entry.name);
-		if (!definition || !available.has(entry.defaultModel)) return [];
-		try { assertCapabilityDefinition({ schemaVersion: 1, ...entry }, definition); } catch { return []; }
-		// Native named launches require the exact role model/thinking. No trusted tier classification here.
-		return [{ role: entry.name, tools: entry.tools, defaultModel: entry.defaultModel, thinking: entry.defaultThinking, pinned: true }];
-	});
-};
 
 export async function assessPlanning(ctx: ExtensionContext, graph: Graph, revision: number,
 	annotations: readonly PlanningAnnotation[], catalog: PlanningCatalog, stillCurrent: () => void) {

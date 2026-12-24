@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.0-rc.2
+
+- Use the actual connector type for policy selection so opaque operation IDs do not trigger unrelated maintenance instructions.
+- Keep project tools consistent between catalog details, planning and launch. Validate the installed contract separately from the project permissions.
+
 ## 3.2.0-rc.1
 
 - Approve project tools once for verified Autonomous workers with `pi trust workspace`. Review the local plan before applying.

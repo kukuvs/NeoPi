@@ -1,9 +1,7 @@
 import { consentPreflight } from "../../../team-tools.mjs";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getAgentConfigDir } from "../agents/definitions.ts";
 import { getCapabilityCatalog, rankCapabilityRoutes, searchCapabilityCatalog, type CapabilityCatalogOptions, type CapabilityRouteRecommendation } from "../agents/capability-catalog.ts";
-import { loadCapabilityContract } from "../capabilities/contracts.ts";
 import { readCapabilityRoleDocument } from "./orchestrator-policy-reader.ts";
 import { AGENT_CATALOG_TOOL_NAME } from "./tool-names.ts";
 
@@ -74,7 +72,9 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
 					const context = options.resolveContext ? options.resolveContext(ctx) : { cwd: ctx.cwd, callerAgent: null, callerSpawnable: true as const };
 					const entry = getCapabilityCatalog(context).find((candidate) => candidate.name === params.role);
 					if (!entry) throw new Error("unavailable");
-					const { contract } = loadCapabilityContract(getAgentConfigDir(), entry.name);
+					// Detail must describe the same verified workspace tools as routing.
+					const { visibleTo, spawnable, ...fields } = entry;
+					const contract = { schemaVersion: 1, ...fields };
 					const body = contract.purpose;
 					const detail = JSON.stringify({ contract, outbound: access(entry.name), roleInstructions: body }, null, 2);
 					if (detail.length > 96 * 1024) throw new Error("detail too large");

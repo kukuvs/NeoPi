@@ -1,3 +1,5 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { PlanningRole } from "../task-graph/planning.ts";
 import { persistentAccessMap } from "../../../runtime/persistent.mjs";
 import { persistentWorkerTools } from "../launch/persistent-tools.ts";
 import { resolveSubagentIsolation } from "../launch/worktree-isolation.ts";
@@ -239,3 +241,24 @@ export function searchCapabilityCatalog(
 		return terms.every((term) => searchable.includes(term)) || score(entry,query).signals.some(v=>v!=="read-only" && v!=="named tool");
 	}).sort((a,b)=> Number(b.name===query)-Number(a.name===query) || score(b,query).value-score(a,query).value);
 }
+
+export const readPlanningCatalog = (ctx: ExtensionContext, names: readonly string[]): readonly PlanningRole[] => {
+	const requested = new Set(names);
+	const entries = getCapabilityCatalog({ cwd: ctx.cwd, callerAgent: null, callerSpawnable: true })
+		.filter(entry => requested.has(entry.name) && entry.spawnable);
+	if (!entries.length) return [];
+	const definitions = new Map(getEffectiveAgentDefinitions(ctx.cwd).filter(d => requested.has(d.name)).map(d => [d.name, d]));
+	const available = new Set(ctx.modelRegistry.getAvailable().map(m => `${m.provider}/${m.id}`));
+	return entries.flatMap(entry => {
+		const definition = definitions.get(entry.name);
+		if (!definition || !available.has(entry.defaultModel)) return [];
+		// The catalog may include approved workspace tools overlaid at runtime.
+		// Validate the installed definition against its immutable base contract.
+		try {
+			const { contract } = loadCapabilityContract(getAgentConfigDir(), entry.name);
+			assertCapabilityDefinition(contract, definition);
+		} catch { return []; }
+		// Native named launches require the exact role model/thinking. No trusted tier classification here.
+		return [{ role: entry.name, tools: entry.tools, defaultModel: entry.defaultModel, thinking: entry.defaultThinking, pinned: true }];
+	});
+};
