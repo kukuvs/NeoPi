@@ -182,10 +182,11 @@ if(action==='start'||action==='rpc'){
         args.push(value)
       }
     }
-    if(action==='start'&&launchArgs.length===2&&['-p','--print'].includes(launchArgs[0])&&launchArgs[1].trim()&&!launchArgs[1].startsWith('-')){
+    const printing=launchArgs.length===3&&['-c','--continue'].includes(launchArgs[0])?launchArgs.slice(1):launchArgs
+    if(action==='start'&&printing.length===2&&['-p','--print'].includes(printing[0])&&printing[1].trim()&&!printing[1].startsWith('-')){
       const {printPrompt}=await import('./runtime/print.mjs')
       const assignment=onceRole?JSON.stringify({role:onceRole,newFile:oncePath,isolatedTest:oncePath.endsWith('.test.mjs')}):null
-      await printPrompt(args.slice(0,-2),work,launchArgs[1]+(assignment?'\nOwner assigned one new file via neopi_write for this request only. Delegate to the assigned role. '+assignment:''))
+      await printPrompt(args.slice(0,-2),work,printing[1]+(assignment?'\nOwner assigned one new file via neopi_write for this request only. Delegate to the assigned role. '+assignment:''))
     }else{
       const result=spawnSync(process.execPath,args,{cwd:work,stdio:'inherit',env:process.env})
       if(result.error)throw result.error

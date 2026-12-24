@@ -78,3 +78,42 @@ test('idle held queue after read-only inspection is terminal unless dispatch rea
   else assert.match(next(end).error,/held tasks/)
  }
 })
+
+test('provider retry preserves completed work until a verified finish',()=>{
+ const next=printState()
+ next(tool('team_execute',{scheduled:true}))
+ next(tool('team_review',{accepted:true}))
+ next(text('acknowledged'))
+ next({type:'message_end',message:{role:'assistant',stopReason:'error'}})
+ assert.equal(next({...end,willRetry:true}),undefined)
+ next({type:'auto_retry_start',attempt:1})
+ next({type:'agent_start'})
+ next(text('resumed'))
+ next({type:'auto_retry_end',success:true})
+ assert.equal(next(end),undefined)
+ next(tool('team_finish',{accepted:'SUCCESS',summary:'verified'}))
+ assert.deepEqual(next(end),{text:'verified'})
+})
+test('retry does not mask cancellation, exhaustion or an explicit blocked result',()=>{
+ for(const failure of ['aborted','error']){
+  const next=printState()
+  next(text('stale'))
+  next({type:'message_end',message:{role:'assistant',stopReason:failure}})
+  assert.ok(next({...end,willRetry:failure==='aborted'}).error)
+ }
+ const stop=printState()
+ stop({type:'auto_retry_start'})
+ assert.ok(stop({type:'auto_retry_end',success:false}).error)
+ const blocked=printState()
+ blocked(tool('team_finish',{accepted:'BLOCKED',summary:'needs approval'}))
+ assert.match(blocked({...end,willRetry:true}).error,/BLOCKED/)
+})
+test('successful provider retry returns fresh text only',()=>{
+ const next=printState()
+ next(text('partial'))
+ next({type:'message_end',message:{role:'assistant',stopReason:'error'}})
+ assert.equal(next({...end,willRetry:true}),undefined)
+ next({type:'auto_retry_start'})
+ next(text('recovered'))
+ assert.deepEqual(next(end),{text:'recovered'})
+})

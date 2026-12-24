@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { dispatchSettled, failedExecution, need, requireCompletedExecution, taskById } from "./graph.ts";
 import { prepare, type Branch, type Journal } from "./journal.ts";
@@ -7,6 +7,18 @@ import type { Event, Request } from "./schema.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type Grouped = Extract<Request, {action: "open" | "review"}>;
+
+/** Recognize an identical observation without appending another journal event. */
+export function observationReplay(s: Journal, r: Request) {
+	if ((r.action !== "evidence" && r.action !== "accept") || !s.graph || s.graph.objective !== r.objective ||
+		s.graph.paused || s.graph.cancelled || s.graph.finish) return false;
+	const t = s.graph.tasks.find(t => t.id === r.id);
+	if (!t || t.revision !== r.taskRevision || t.artifact !== r.artifact) return false;
+	if (r.action === "accept") return !!t.acceptance && isDeepStrictEqual([...t.acceptance.evidence].sort(), [...r.evidence].sort());
+	const p = t.evidence.findLast(p => p.taskRevision === t.revision && p.artifact === t.artifact && p.kind === r.kind && p.target === r.target);
+	return !!p && p.evidence === r.evidence && p.taskRevision === r.taskRevision && p.artifact === r.artifact && p.kind === r.kind && p.target === r.target &&
+		p.status === r.status && p.ref === r.ref && p.supersedes === r.supersedes && p.reason === r.reason;
+}
 
 // Validate the entire sequence without publishing a prefix on invalid model input.
 // Each durable event still goes through the normal guarded journal append.
@@ -25,15 +37,40 @@ export function packetEvents(s: Journal, r: Grouped, b: Branch, session: string)
 	} else {
 		need(s.graph && !s.graph.paused && !s.graph.cancelled && !s.graph.finish, "No open graph to review.");
 		const task = taskById(s.graph,r.id);
-		need(task.revision === r.taskRevision && !task.acceptance && !task.state, "Task revision changed or task is blocked/accepted.");
+		// Binding an artifact advances the task revision once. An exact accepted
+		// replay may carry the pre-binding revision, but can never write events.
+		const acceptedReplay = !!task.acceptance && task.revision === r.taskRevision + 1;
+		need((task.revision === r.taskRevision || acceptedReplay) && !task.state, "Task revision changed or task is blocked.");
 		requireCompletedExecution(s.graph, task);
-		need(!task.artifact, "Use individual events for an already bound artifact.");
+		need(!task.artifact || task.artifact === r.artifact, "Review artifact differs from the current bound artifact.");
+		need(new Set(r.proofs.map(p => `${p.kind}:${p.target}`)).size === r.proofs.length, "Duplicate review target.");
 		const identity = {objective, id:r.id, artifact:r.artifact};
-		add({...identity, action:"update", expectedRevision, reason:r.reason});
+		if (!task.artifact) add({...identity, action:"update", expectedRevision:preview.revision, reason:r.reason});
 		const taskRevision = taskById(preview.graph!, r.id).revision;
-		for (const proof of r.proofs)
-			add({...proof, ...identity, action:"evidence", taskRevision, expectedRevision:preview.revision});
-		add({...identity, action:"accept", taskRevision, expectedRevision:preview.revision, evidence:r.proofs.map(p=>p.evidence)});
+		const evidence: string[] = [];
+		for (const proof of r.proofs) {
+			const current = taskById(preview.graph!, r.id);
+			const prior = current.evidence.findLast(p => p.taskRevision === taskRevision && p.artifact === r.artifact && p.kind === proof.kind && p.target === proof.target);
+			if (prior?.status === "pass") {
+				need(prior.ref === proof.ref, "A passing observation already exists for this target.");
+				evidence.push(prior.evidence);
+				continue;
+			}
+			need(!task.acceptance, "Accepted task has no matching passing observation.");
+			let id = proof.evidence;
+			if (current.evidence.some(p => p.evidence === id)) {
+				// A single observation may support different targets. Allocate a stable
+				// target-specific ID without changing or replacing any prior record.
+				id = "e-" + createHash("sha256").update(JSON.stringify([r.id, taskRevision, r.artifact, proof.kind, proof.target, proof.ref])).digest("hex").slice(0, 24);
+				need(!current.evidence.some(p => p.evidence === id), "Review evidence ID collision.");
+			}
+			add({...proof, evidence:id, ...identity, action:"evidence", taskRevision, expectedRevision:preview.revision,
+				...(prior ? {supersedes:prior.evidence, reason:r.reason} : {})});
+			evidence.push(id);
+		}
+		if (task.acceptance) {
+			need(isDeepStrictEqual([...task.acceptance.evidence].sort(), [...evidence].sort()), "Review does not match accepted evidence.");
+		} else add({...identity, action:"accept", taskRevision, expectedRevision:preview.revision, evidence});
 	}
 	return events;
 }

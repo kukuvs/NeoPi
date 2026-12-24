@@ -1,4 +1,5 @@
 import {persistentRevokePlan,persistentPlan,applyPersistent,revokePersistent} from './persistent.mjs'
+import {executionCLI} from './execution.mjs'
 import assert from 'node:assert/strict'
 import {readTrust,trustPlan,applyTrust,revokeTrustPlan,revokeTrust} from './trust-profile.mjs'
 import {history,listLeases,revokeLease} from './trust-lease.mjs'
@@ -10,6 +11,7 @@ export function trustSummary(profile){
 export function trustCLI(profile,args){
  const [action='status',first,second,third]=args
  switch(action){
+ case 'exec':return executionCLI(profile,args.slice(1))
  case 'workspace':{
    assert(['plan','apply','revoke'].includes(first)&&second,'trust workspace plan|apply|revoke <absolute-directory> [hash] [roles] [--tool-data]')
    if(first==='revoke'){

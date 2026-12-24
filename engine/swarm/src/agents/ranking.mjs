@@ -70,3 +70,43 @@ export function preferReady(ranked, access) {
    entry.tools.length === tools.size && entry.tools.every(t => tools.has(t)) &&
    access(entry.name) === 'consent_bound') ?? best
 }
+
+// Relative model bands are advisory. Unknown models retain relevance ordering.
+export function modelCostBand(model) {
+ const match = /^openai\/gpt-6-(luna|terra|sol|astra)$/i.exec(model)
+ return match ? match[1].toLowerCase() : 'unknown'
+}
+const bands = ['luna', 'terra', 'sol', 'astra']
+export function routingCostHint(model, task, complexity) {
+ const band = modelCostBand(model)
+ const signals = new Set(signalsFor(normalize(task)))
+ const complex = complexity === 'T3' || complexity === 'T4'
+ const analytical = ['analysis', 'review', 'security', 'diagnosis', 'planning', 'refactoring', 'implementation'].some(s => signals.has(s))
+ const target = complex ? (complexity === 'T4' ? 'astra' : 'sol') : analytical || complexity === 'T2' ? 'terra' : 'luna'
+ return { band, target }
+}
+
+// Promote only a comparably relevant route with no additional authority or tools.
+// Consent cannot be weakened, and an unknown model is never assumed cheaper.
+export function preferCost(ranked, task, complexity) {
+ const best = ranked[0]
+ if (!best) return ranked
+ const target = bands.indexOf(routingCostHint(best.entry.defaultModel, task, complexity).target)
+ const level = e => bands.indexOf(modelCostBand(e.defaultModel))
+ const bestLevel = level(best.entry)
+ if (bestLevel <= target) return ranked
+ const tools = new Set(best.entry.tools)
+ const eligible = ranked.filter(row => {
+  const e = row.entry, l = level(e)
+  return l >= 0 && l < bestLevel && row.score >= best.score * 0.85 && row.score > 0 &&
+   (best.outbound !== 'consent_bound' || row.outbound === 'consent_bound') &&
+   (best.outbound !== 'unchecked' || row.outbound === 'unchecked') &&
+   e.authority.shell === best.entry.authority.shell && e.lens.writeScope === best.entry.lens.writeScope &&
+   (!best.entry.lens.readOnly || e.lens.readOnly) &&
+   e.tools.every(t => tools.has(t)) && e.mcp.servers.every(s => best.entry.mcp.servers.includes(s)) &&
+   Object.entries(e.mcp.operations).every(([s, ops]) => ops.every(op => (best.entry.mcp.operations[s] ?? []).includes(op)))
+ })
+ const selected = eligible.sort((a,b) => Number(level(a.entry)>target)-Number(level(b.entry)>target) ||
+   Math.abs(level(a.entry)-target)-Math.abs(level(b.entry)-target) || b.score-a.score)[0]
+ return selected ? [selected, ...ranked.filter(row => row !== selected)] : ranked
+}

@@ -80,3 +80,21 @@ In an approved Autonomous profile, run `pi trust workspace plan <absolute-direct
 The closest approved ancestor applies. Reader and auditor presets add read-only access. Developer and admin may add declared source creation and checked edits. None adds nothing. Use small sources up to 32 KiB. Read before editing. Shell, SSH and MCP operations still require separate approval. One-shot assignments take precedence.
 
 Run `pi trust workspace revoke <absolute-directory>` to preview and repeat with the returned revokeHash as the last argument to revoke. Check parent grants too. Model and instruction changes invalidate affected approvals. Keep `profile/persistent-permissions.json` local.
+
+## Isolated checks in Autonomous (3.3 RC)
+
+Approve a workspace and tool data for the selected roles first. Replace `<dir>` with its absolute path. Review the plan before applying its hash. Applying replaces the complete list for that exact directory only. Child directories do not inherit execution permissions. The final two commands preview and apply revocation.
+
+```text
+pi trust exec plan <dir> coordinator,writer js-test
+pi trust exec apply <dir> coordinator,writer js-test <hash>
+pi trust exec run <dir> coordinator js-test src.js tests.js
+pi trust exec revoke <dir>
+pi trust exec revoke <dir> <revokeHash>
+```
+
+- `js-test` evaluates compatible scripts in QuickJS without Node, network, filesystem or a full module loader. Supply relative source and test paths. The synchronous function `test()` must return `true`.
+- `python-syntax` compiles one file without executing it. Requires Python in a standard local installation directory.
+- `git-status` returns counts only for a regular repository with bounded Git metadata. Local configuration and hooks are excluded, so results can differ from your Git client.
+
+Checks are disabled by default. `neopi_exec` accepts no shell commands. Failure or denial provides no proof of correctness.

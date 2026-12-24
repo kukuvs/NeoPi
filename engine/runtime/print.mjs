@@ -12,7 +12,13 @@ function settledAssessment(data){
 }
 export function printState(){
   let scheduled=false,terminal=false,summary='',text='',failed=false,idleAssessment,held=false
+  let retrying=false
   return event=>{
+    // Pi owns retry delay, cancellation and session projection. Never submit the
+    // prompt a second time: earlier tool results are already in the journal.
+    if(event.type==='auto_retry_end'&&retrying&&event.success===false)
+      return {error:'Provider retry stopped. Resume the current session to inspect saved results.'}
+    if(event.type==='auto_retry_start'){retrying=true;return}
     if(event.type==='response' && event.id==='print' && !event.success)return {error:'Prompt rejected'}
     // Any new tool activity can be a recovery or automatic continuation.
     if(event.type==='agent_start'||event.type==='tool_execution_start')idleAssessment=undefined
@@ -21,7 +27,12 @@ export function printState(){
       if(!read&&!['team_finish','team_status','agent_catalog'].includes(event.toolName))held=false
     }
     if(event.type==='message_end'&&event.message?.role==='assistant'){
-      if(['error','aborted'].includes(event.message.stopReason))failed=true
+      if(event.message.stopReason==='aborted')failed='cancelled'
+      else if(event.message.stopReason==='error')failed=true
+      else if(retrying){
+        retrying=false
+        if(failed===true)failed=false
+      }
       const value=event.message.content?.filter(x=>x.type==='text').map(x=>x.text).join('\n')
       if(value)text=value
     }
@@ -46,8 +57,14 @@ export function printState(){
       }
     }
     if(event.type!=='agent_end')return
+    if(failed==='cancelled')return {error:'NeoPi model request was cancelled'}
     if(typeof failed==='string')return {error:summary}
-    if(failed)return {error:'NeoPi model request failed or was cancelled'}
+    if(failed&&event.willRetry===true&&!terminal){
+      retrying=true
+      text=''
+      return
+    }
+    if(failed&&!terminal)return {error:'NeoPi model request failed. Resume this session to check saved results before repeating work.'}
     if(terminal)return {text:summary||text}
     // agent_end follows the settle/continuation decision. Do not treat a
     // refused finish or a settled worker as an accepted final result.

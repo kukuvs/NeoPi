@@ -279,7 +279,7 @@ async function main(){
     assert.equal(state.profileSchema,1)
     assert(fs.realpathSync.native(profile)===profile,'Unsafe profile')
     const {trustCLI}=await import(pathToFileURL(join(verify(state.current),'runtime','trust-cli.mjs')))
-    console.log(json(trustCLI(profile,cliArgs.slice(1))))
+    console.log(json(await trustCLI(profile,cliArgs.slice(1))))
     return
   }
   const release=acquire(home,action)
@@ -320,7 +320,7 @@ async function main(){
     if(action==='trust'){
       assert(fs.realpathSync.native(profile)===profile,'Unsafe profile')
       const {trustCLI}=await import(pathToFileURL(join(verify(state.current),'runtime','trust-cli.mjs')))
-      console.log(json(trustCLI(profile,cliArgs.slice(1))))
+      console.log(json(await trustCLI(profile,cliArgs.slice(1))))
       return
     }
     if(action==='version'){

@@ -16,8 +16,10 @@ registerHooks({resolve(name, context, next) {
   }
 }})
 // Synthetic owner pins only. No installed profile is consulted.
+const fixtureModels = {'fixture-analyst':'openai/gpt-6-terra','fixture-review':'openai/gpt-6-sol',
+  'fixture-document':'openai/gpt-6-luna','fixture-blocked':'openai/gpt-6-luna'}
 process.env.NEOPI_STUDIO_PINS = JSON.stringify(Object.fromEntries(
-  ['fixture-analyst', 'fixture-review', 'fixture-document', 'fixture-blocked'].map(n => [n, {model:'test/model', thinking:'off'}])
+  Object.entries(fixtureModels).map(([n, model]) => [n, {model, thinking:'off'}])
 ))
 const { rankCapabilityRoutes, recommendCapabilityRoute } = await import('../engine/swarm/src/agents/capability-catalog.ts')
 const role = (name, purpose, extra = {}) => ({
@@ -72,6 +74,22 @@ test('promote comparable consented local route without adding tools', () => {
   assert.equal(routes[1].role.name, 'blocked')
 })
 
+test('cost preference is bounded by relevance, consent and authority', () => {
+  const purpose = 'Extract facts from documents'
+  const model = (name, tier, extra = {}) => role(name, purpose, {defaultModel:`openai/gpt-6-${tier}`, ...extra})
+  const expensive = model('a-sol','sol')
+  const cheap = model('b-luna','luna')
+  const analysis = model('c-terra','terra')
+  const ready = () => 'consent_bound'
+  assert.equal(rankCapabilityRoutes([expensive,cheap], request('Extract facts'), ready)[0].role.name,'b-luna')
+  assert.equal(rankCapabilityRoutes([expensive,cheap,analysis], request('Analyze and extract facts'), ready)[0].role.name,'c-terra')
+  assert.equal(rankCapabilityRoutes([expensive,cheap], {...request('Extract facts'), complexity:'T4'}, ready)[0].role.name,'a-sol')
+  assert.equal(rankCapabilityRoutes([expensive,cheap], request('Extract facts'), n => n==='b-luna'?'no_consent':'consent_bound')[0].role.name,'a-sol')
+  assert.equal(rankCapabilityRoutes([expensive,model('b-luna','luna',{tools:['read','admin']})], request('Extract facts'), ready)[0].role.name,'a-sol')
+  assert.equal(rankCapabilityRoutes([expensive,model('b-luna','luna',{purpose:'Write tutorials',taskTypes:['Write tutorials'],competencies:['Write tutorials']})], request('Extract facts'), ready)[0].role.name,'a-sol')
+  assert.equal(rankCapabilityRoutes([cheap], request('Extract facts'), ready)[0].model,'openai/gpt-6-luna')
+})
+
 test('different intents do not match on shared subject alone', () => {
   const doc = role('doc', 'Write documentation for spreadsheets')
   assert.equal(rankCapabilityRoutes([doc], request('Count spreadsheet frequencies')).length, 0)
@@ -117,19 +135,20 @@ test('batch catalog exposes exact tools and consent using a synthetic installed 
     ['fixture-blocked', 'Review document correctness and security', ['neopi_read','neopi_ls']],
   ]
   for (const [name,purpose,tools] of fixtures) {
+    const model = fixtureModels[name]
     const contract = {schemaVersion:1,name,purpose,competencies:[purpose],taskTypes:[purpose],
-      defaultModel:'test/model',defaultThinking:'off',allowedModels:['test/model'],tools,extensions:[],
+      defaultModel:model,defaultThinking:'off',allowedModels:[model],tools,extensions:[],
       mcp:{servers:[],operations:{}},authority:{environmentProfiles:['local'],shell:'none'},
       restrictions:[],completionCriteria:['Return evidence'],fallbackRoles:[],lens:{readOnly:true,writeScope:'none'}}
     fs.writeFileSync(join(agent,'policy','capabilities','roles',name+'.json'),JSON.stringify(contract))
     fs.writeFileSync(join(agent,'agents',name+'.md'),['---','name: '+name,'description: fixture',
-      'model: test/model','thinking: off','allowed-models: test/model','allow-model-override: false',
+      'model: '+model,'thinking: off','allowed-models: '+model,'allow-model-override: false',
       'tools: '+tools.join(', '),'visible-to: root','spawning: false','---',purpose].join('\n'))
     fs.writeFileSync(join(root,'instructions',name+'.md'),'')
   }
   const {resolveOutboundInstructions,instructionHash} = await import('../engine/outbound.mjs')
   const roles = {}
-  for (const [name] of fixtures.slice(0,3)) roles[name] = {allow:true,provider:'test',model:'model',
+  for (const [name] of fixtures.slice(0,3)) roles[name] = {allow:true,provider:'openai',model:fixtureModels[name].split('/')[1],
     instructionHash:instructionHash(resolveOutboundInstructions(root,name))}
   fs.writeFileSync(join(root,'outbound-policy.json'),JSON.stringify({schema:1,roles}))
   const {registerAgentCatalogTool} = await import('../engine/swarm/src/tools/agent-catalog.ts')
@@ -138,18 +157,23 @@ test('batch catalog exposes exact tools and consent using a synthetic installed 
   assert(tool.parameters.properties.tasks)
   assert(tool.parameters.properties.requiredAnyTools)
   const task = (id,task,requiredTools,requiredAnyTools) => ({id,task,requiredTools,requiredAnyTools,environment:'local',complexity:'T1'})
+  const context = {cwd:root,modelRegistry:{getAvailable:()=>Object.values(fixtureModels).map(ref => {
+    const [provider,id] = ref.split('/'); return {provider,id}
+  })}}
   const result = await tool.execute('test',{action:'recommend_batch',tasks:[
     task('sales','Independently verify sales CSV totals',['ctx_execute','neopi_read']),
     task('code','Review code correctness and security',['neopi_read','neopi_code_search']),
     task('doc','Find missing document and review correctness and security',['neopi_read'],[['neopi_ls','neopi_find']])
-  ]},null,null,{cwd:root,modelRegistry:{getAvailable:()=>[{provider:'test',id:'model'}]}})
+  ]},null,null,context)
   assert(!result.isError, result.content[0].text)
   const rows = JSON.parse(result.content[0].text).results
   assert.deepEqual(rows.map(x=>x.routes[0].role),['fixture-analyst','fixture-review','fixture-document'])
   assert(rows.every(x=>x.routes[0].outbound==='consent_bound'))
+  assert.deepEqual(rows.map(x=>x.routes[0].costHint.band),['terra','sol','luna'])
+  assert.deepEqual(rows.map(x=>x.routes[0].costHint.target),['terra','terra','terra'])
   assert.equal(rows[2].routes[1].outbound,'no_consent')
   assert(rows[2].routes[0].tools.includes('neopi_find'))
-  const detail = await tool.execute('test',{action:'detail',role:rows[2].routes[0].role},null,null,{cwd:root,modelRegistry:{getAvailable:()=>[{provider:'test',id:'model'}]}})
+  const detail = await tool.execute('test',{action:'detail',role:rows[2].routes[0].role},null,null,context)
   const {contract}=JSON.parse(detail.content[0].text)
   assert.deepEqual(contract.tools,rows[2].routes[0].tools)
   assert.equal(contract.schemaVersion,1)

@@ -84,6 +84,10 @@ export const taskToolSchema = obj({ request: T.Union([root, create, update, atte
 // The full discriminated union is the authoritative validator. Advertise the
 // action index instead of paying for every low-level packet on every turn.
 const actionSchemas = new Map<string, TSchema>(taskToolSchema.properties.request.anyOf.map(item => [item.properties.action.const, item]));
+/** Return the selected action schema for bounded, value-free validation hints. */
+export function requestSchema(action: unknown) {
+ return typeof action === "string" ? actionSchemas.get(action) : undefined;
+}
 export const taskActionIndex = obj({ request: T.Object({
  action: T.String({enum:[...actionSchemas.keys(),"describe"]}),
  objective: T.Optional(Id), id:T.Optional(Id), operation:T.Optional(T.String({maxLength:40})),

@@ -110,6 +110,7 @@ engine/runtime/bank.mjs
 engine/runtime/check-script.mjs
 engine/runtime/code-workspace.mjs
 engine/runtime/connectors.mjs
+engine/runtime/execution.mjs
 engine/runtime/generated.mjs
 engine/runtime/import-grants.mjs
 engine/runtime/launcher.mjs

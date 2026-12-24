@@ -1,8 +1,9 @@
 import { retryLimit, explainFailure } from "./neopi-recovery.ts";
-import { packetEvents, inspectReceipts, packetGuidance, historyPage } from "./packet-actions.ts";
+import { packetEvents, inspectReceipts, packetGuidance, historyPage, observationReplay } from "./packet-actions.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Check } from "typebox/value";
+import type { TSchema } from "typebox";
 import type { ObserveNativeDispatch } from "../runtime/dispatch-observer.ts";
 import { LaunchFailure } from "../runtime/launch-failure.ts";
 import { lookupExecutionReceipt, onExecutionReceiptPublished } from "../runtime/execution-receipt.ts";
@@ -25,7 +26,7 @@ import { swarmPreflight } from "./swarm-preflight.ts";
 import { needsSwarmRoute } from "./dispatch-gate.ts";
 import { getSpawnWidthLimit, getLiveSlotCount, onSpawnCapacityAvailable } from "../runtime/spawn-width.ts";
 import { assessPlanning, compactPlanning, readPlanningCatalog, type PlanningCatalog } from "./planning-adapter.ts";
-import { isGateHoldCode, taskToolSchema, taskActionIndex, describeAction, type Event, type GateHoldCode, type GateReserve, type Request, type Transition, type SwarmQueue } from "./schema.ts";
+import { isGateHoldCode, taskToolSchema, taskActionIndex, describeAction, requestSchema, type Event, type GateHoldCode, type GateReserve, type Request, type Transition, type SwarmQueue } from "./schema.ts";
 import { approveRole } from "../../../extensions/neopi-welcome.ts";
 import { registerTeamTools } from "../../../team-tools.mjs";
 
@@ -474,7 +475,14 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 				if (raw?.action === "enqueue") {
 					need(validQueueOwner(raw.owner), "Invalid enqueue owner. Retry with a unique lower-kebab handle of 2-4 segments, at most 32 characters (for example auth-scout or diff-reviewer). Keep the role ID unchanged.");
 				}
-				need(Check(taskToolSchema, params), "Invalid task request.");
+				if (!Check(taskToolSchema, params)) {
+					const request = raw as Record<string, unknown> | undefined;
+					const schema = requestSchema(raw?.action) as (TSchema & { properties: Record<string, TSchema>; required?: string[] }) | undefined;
+					const fields = schema ? Object.entries(schema.properties).filter(([key, value]) =>
+						(request && key in request) ? !Check(value, request[key]) : schema.required?.includes(key)).map(([key]) => key) : [];
+					need(false, fields.length ? `Invalid task request. Check fields: ${fields.join(", ")}. Use describe for the action schema.` :
+						"Invalid task request. Check action and allowed fields; use describe for the action schema.");
+				}
 				const r = (params as { request: Request }).request;
 				const ownReconciliation = r.action === "enqueue" ? await reconcileReceipts(ctx) : undefined;
 				const s = read(ctx);
@@ -545,11 +553,18 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 					return result({ ...base, accepted: r.outcome, summary: r.summary, replay: true }, { terminate: true });
 				}
 				hint = message => current(ctx) && !ctx.signal?.aborted && !signal?.aborted && !fault && read(ctx).digest === s.digest && !lineage(ctx,s) ? explainFailure(s,r,branch(ctx),message,!!services.active() || !!services.outstanding()) : undefined;
-				need(!retryLimit(s,r,branch(ctx)), "Retry limit for unchanged task state. Stop this action.");
+				need(observationReplay(s,r) || !retryLimit(s,r,branch(ctx)), "Retry limit for unchanged task state. Stop this action.");
 				const reconciledExpectedRevision = r.action === "enqueue" && ownReconciliation?.uncontended &&
 					ownReconciliation.priorRevision === r.expectedRevision && ownReconciliation.revision === s.revision && ownReconciliation.digest === s.digest &&
 					ownReconciliation.epoch === epoch && ownReconciliation.input === inputSerial;
-				need((r.expectedRevision === s.revision || reconciledExpectedRevision) && (r.action === "open" || !g || g.objective === r.objective), "Stale objective or revision; refresh status.");
+				// A grouped review only records observations. It can safely use the
+				// current graph revision when the exact task revision is unchanged.
+				// All packet, dependency and native receipt checks still run below.
+				const refreshReview = r.action === "review" && g?.objective === r.objective && r.expectedRevision < s.revision &&
+					g.tasks.some(t => t.id === r.id && (t.revision === r.taskRevision || !!t.acceptance && t.revision === r.taskRevision + 1));
+				const refreshObservation = (r.action === "evidence" || r.action === "accept") && g?.objective === r.objective &&
+					r.expectedRevision < s.revision && g.tasks.some(t => t.id === r.id && t.revision === r.taskRevision && t.artifact === r.artifact);
+				need((r.expectedRevision === s.revision || reconciledExpectedRevision || refreshReview || refreshObservation) && (r.action === "open" || !g || g.objective === r.objective), "Stale objective or revision; refresh status.");
 				const priorQueue = r.action === "enqueue" ? g?.tasks.find(task => task.id === r.id)?.swarm : undefined;
 				const remainingMs = priorQueue?.budget.mode === "time-first" ? priorQueue.envelope!.elapsedMs.hard - (priorQueue.spend?.elapsedMs ?? 0) : undefined;
 				const queueEvent = r.action === "enqueue" ? normalizeEnqueueRequest(r, remainingMs) : undefined;
@@ -613,7 +628,11 @@ export function registerTaskGraph(pi: ExtensionAPI, services: Services) {
 						need(observed && isDeepStrictEqual(observed, dispatch.settlement), "Native settlement is stale, foreign or unavailable. Review denied.");
 					}
 				}
-				const events: Event[] = r.action === "open" || r.action === "review" ? packetEvents(s,r,branch(ctx),ctx.sessionManager.getSessionId()) : [r];
+				if (observationReplay(s, r)) return result({ ...base, action:r.action, replay:true });
+				const events: Event[] = r.action === "open" || r.action === "review" ? packetEvents(s,
+					r.action === "review" && refreshReview ? { ...r, expectedRevision:s.revision } : r, branch(ctx), ctx.sessionManager.getSessionId()) :
+					[(r.action === "evidence" || r.action === "accept") && refreshObservation ? { ...r, expectedRevision:s.revision } : r];
+				if (!events.length) return result({ ...base, action:r.action, accepted:true, replay:true });
 				let next = s;
 				for (const event of events) {
 					stillCurrent(next.digest);

@@ -24,7 +24,7 @@ const batchRequest = Type.Object({
 
 function compactRoute(r: CapabilityRouteRecommendation, outbound: string) {
     return {
-        role: r.role.name, purpose: r.role.purpose.slice(0, 160), outbound, model: r.model, thinking: r.thinking, routeKind: r.routeKind,
+        role: r.role.name, purpose: r.role.purpose.slice(0, 160), outbound, model: r.model, thinking: r.thinking, costHint: r.costHint, routeKind: r.routeKind,
         ...(r.fallbackFrom ? { fallbackFrom: r.fallbackFrom } : {}),
         rationale: r.rationale[0], tools: r.role.tools,
         ...(r.role.mcp.servers.length ? { mcp: r.role.mcp } : {}),
@@ -136,7 +136,7 @@ export function registerAgentCatalogTool(pi: ExtensionAPI, options: AgentCatalog
                     const { role, ...recommendation } = primary!;
                     return { content: [{ type: "text", text: JSON.stringify({
                         recommendation: { role: role.name, purpose: role.purpose.slice(0, 160), outbound: routeAccess(role.name), model: recommendation.model,
-                            thinking: recommendation.thinking, modelRationale: recommendation.modelRationale,
+                            thinking: recommendation.thinking, modelRationale: recommendation.modelRationale, costHint: recommendation.costHint,
                             routeKind: recommendation.routeKind, ...(recommendation.fallbackFrom ? { fallbackFrom: recommendation.fallbackFrom } : {}),
                             rationale: recommendation.rationale, tools: role.tools, lens: role.lens, mcp: role.mcp,
                             authority: role.authority, allowedModels: role.allowedModels, defaultModel: role.defaultModel, fallbackRoles: role.fallbackRoles },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.0-rc.1
+
+- Opt in per directory and role to fixed Git status counts, isolated Python compilation and QuickJS tests. No arbitrary shell.
+- Reuse matching review evidence and handle unrelated graph revisions without accepting stale work.
+- Rank comparable candidates by model tier while preserving capability checks and pinned assignments.
+- Wait for native provider retries within a print session without resubmitting the task.
+
 ## 3.2.0-rc.3
 
 - Recheck approved project tools in the child process against its launch snapshot and current role. Preserve the original capability hash and enforce revocation before execution.

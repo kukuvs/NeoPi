@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { isOutboundAllowed, resolveOutboundInstructions } from './outbound.mjs'
 
@@ -130,7 +131,13 @@ export function registerTeamTools(pi, invoke, approveRole) {
     } catch (e) { return response({ error: e instanceof Error ? e.message : 'Team execution failed.' }, true) }
   } })
   pi.registerTool({ name: 'team_status', label: 'Team status', description: 'Read current or selected objective state and asynchronous Swarm progress.', parameters: { type: 'object', additionalProperties: false, properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' } } }, async execute(call, args, signal, _update, ctx) { return run(call, { action: 'status', ...(args.objective ? { objective: args.objective } : {}) }, signal, ctx) } })
-  pi.registerTool({ name: 'team_review', label: 'Review team result', description: 'Record an independent review using exact observed proof references for a task revision and artifact. The coordinator reads the current graph revision.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'id', 'taskRevision', 'artifact', 'reason', 'proofs'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, taskRevision: { type: 'integer', minimum: 0 }, artifact: str(160), reason: str(240), proofs: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['evidence', 'kind', 'target', 'status', 'ref'], properties: { evidence: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, kind: { enum: ['criterion', 'result'] }, target: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, status: { const: 'pass' }, ref: str(160) } } } } }, async execute(call, args, signal, _update, ctx) { const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx); return s.isError ? s : run(call, { action: 'review', expectedRevision: s.details?.revision, ...args }, signal, ctx) } })
+  pi.registerTool({ name: 'team_review', label: 'Review team result', description: 'Record an independent review using observed references for every criterion and result. The coordinator reads the current graph revision. Evidence IDs are optional and generated when omitted.', parameters: { type: 'object', additionalProperties: false, required: ['objective', 'id', 'taskRevision', 'artifact', 'reason', 'proofs'], properties: { objective: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, taskRevision: { type: 'integer', minimum: 0 }, artifact: str(160), reason: str(240), proofs: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', additionalProperties: false, required: ['kind', 'target', 'ref'], properties: { evidence: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, kind: { enum: ['criterion', 'result'] }, target: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' }, status: { const: 'pass' }, ref: str(160) } } } } }, async execute(call, args, signal, _update, ctx) {
+    const s = await run(call, { action: 'status', objective: args.objective }, signal, ctx)
+    if (s.isError) return s
+    const proofs = args.proofs.map(p => ({ ...p, status: p.status ?? 'pass', evidence: p.evidence ?? 'e-' + createHash('sha256')
+      .update(JSON.stringify([args.id, args.taskRevision, args.artifact, p.kind, p.target, p.ref])).digest('hex').slice(0, 24) }))
+    return run(call, { action: 'review', expectedRevision: s.details?.revision, ...args, proofs }, signal, ctx)
+  } })
   pi.registerTool({
     name: 'team_finish', label: 'Finish team objective',
     description: 'Record a verified objective outcome. SUCCESS first checks whether the root still needs review. When review is required, use team_review with observed evidence, then retry finish.',
@@ -174,7 +181,7 @@ export function registerTeamTools(pi, invoke, approveRole) {
         return response({ finished: false, status: 'root_review_required', objective: args.objective,
           revision: current.details?.revision ?? state.revision, root: details,
           next: packet.artifact
-            ? 'The root already has an artifact. Record current observed evidence for each missing criterion/result with task_graph evidence, then accept the root with its exact passing evidence IDs.'
+            ? 'Use team_review with the bound artifact, current taskRevision and observed references for every criterion/result. Reuse the exact references of existing passing evidence. Individual task_graph evidence and accept remain available.'
             : 'Review the combined result against each root criterion and output. Call team_review with this id and taskRevision, an observed artifact reference, reason, and a distinct observed pass proof for each criterion/result. Retry team_finish SUCCESS only after acceptance.',
           ...(packet.artifact ? { evidence: (packet.evidence ?? []).filter(e => e.taskRevision === packet.revision && e.artifact === packet.artifact) } : {})
         })

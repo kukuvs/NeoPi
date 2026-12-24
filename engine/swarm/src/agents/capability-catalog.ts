@@ -4,7 +4,7 @@ import { persistentAccessMap } from "../../../runtime/persistent.mjs";
 import { persistentWorkerTools } from "../launch/persistent-tools.ts";
 import { resolveSubagentIsolation } from "../launch/worktree-isolation.ts";
 import {roleRoot} from '../../../runtime/generated.mjs'
-import {score, preferReady} from "./ranking.mjs";
+import {score, preferReady, preferCost, routingCostHint} from "./ranking.mjs";
 import { lstatSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { getAgentConfigDir, getEffectiveAgentDefinitions, type ResolvedAgentDefinition } from "./definitions.ts";
@@ -56,6 +56,7 @@ export interface CapabilityRouteRecommendation {
 	model: string;
 	thinking: string;
 	modelRationale: string;
+	costHint: { band: string; target: string };
 	routeKind: "primary" | "fallback";
 	fallbackFrom?: string[];
 	rationale: string[];
@@ -139,8 +140,9 @@ export function rankCapabilityRoutes(
 	// Only promote a route with no additional tools or broader authority.
 	const selected = preferReady(ranked, access && (name => ranked.find(row => row.entry.name === name)?.outbound ?? "unavailable"));
 	if (selected && selected !== ranked[0]) ranked.splice(0, 0, ...ranked.splice(ranked.indexOf(selected), 1));
-	return ranked.slice(0, Math.max(1, Math.min(4, limit))).map(({entry, signals}) => ({
+	return preferCost(ranked, request.task, request.complexity).slice(0, Math.max(1, Math.min(4, limit))).map(({entry, signals}) => ({
 		role: entry, model: entry.defaultModel, thinking: entry.defaultThinking,
+		costHint: routingCostHint(entry.defaultModel, request.task, request.complexity),
 		modelRationale: `Use the role contract model and thinking level (${entry.defaultModel}, ${entry.defaultThinking}).`,
 		routeKind,
 		...(routeKind === "fallback" ? { fallbackFrom: primaryPool.filter(p => p.fallbackRoles.includes(entry.name)).map(p => p.name) } : {}),

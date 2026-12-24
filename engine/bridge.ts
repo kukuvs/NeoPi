@@ -12,6 +12,7 @@ import {readFileSync} from 'node:fs'
 import {registerStudio,instructions} from './runtime/studio.mjs'
 import {effectivePackage,loadContext} from './runtime/packages.mjs'
 import {legacyRoleAccess} from './runtime/import-grants.mjs'
+import {registerExecution} from './runtime/execution.mjs'
 import {persistentAccess} from './runtime/persistent.mjs'
 import {installMemory} from './runtime/memory-engine.mjs'
 import {profileInstructions,profileRoot} from './profile.mjs'
@@ -58,6 +59,9 @@ export default function neoPiBridge(pi:any){
     if(existsSync(file)){const contract=JSON.parse(readFileSync(file,'utf8'));packageTools=Array.isArray(contract.tools)?contract.tools:[]}
   }
   const workspace=process.env.NEOPI_WORK
+  const executionTools=workspace&&workspace===process.env.NEOPI_LAUNCH_CWD&&workspace===process.cwd()&&!process.env.NEOPI_ONCE_TOKEN&&!process.env.NEOPI_READER_FILE
+    ?registerExecution(guarded,{profile:profileRoot(),workspace,role}):[]
+  if(lead)coordinatorTools.push(...executionTools)
   const onceBinding={profile:profileRoot(),role,root:workspace}
   const onceSlot=!lead&&process.env.NEOPI_ONCE_TOKEN?getOnce(onceBinding):null
   const persistent=!lead&&!process.env.NEOPI_ONCE_TOKEN&&!process.env.NEOPI_READER_FILE&&workspace&&workspace===process.env.NEOPI_LAUNCH_CWD&&workspace===process.cwd()
@@ -65,7 +69,7 @@ export default function neoPiBridge(pi:any){
   const persistentMap:Record<string,string>={read:'workspace.read',grep:'workspace.grep',ls:'workspace.list',find:'workspace.find',write:'workspace.write',edit:'workspace.edit'}
   const persistentCaps=(persistent?.tools??[]).map((name:string)=>persistentMap[name]).filter(Boolean)
   const persistentNames:Record<string,string>={'workspace.read':'neopi_read','workspace.grep':'neopi_grep','workspace.list':'neopi_ls','workspace.find':'neopi_find','workspace.write':'neopi_write','workspace.edit':'neopi_edit'}
-  const effectiveTools=[...new Set([...packageTools,...persistentCaps.map((id:string)=>persistentNames[id])])]
+  const effectiveTools=[...new Set([...packageTools,...executionTools,...persistentCaps.map((id:string)=>persistentNames[id])])]
     .filter(name=>!onceSlot||name!=='neopi_edit')
   if(role==='reader'&&process.env.NEOPI_READER_FILE){
     const definition=JSON.parse(readFileSync(join(roleRoot(agentDir),'policy','capabilities','roles','reader.json'),'utf8'))
@@ -137,6 +141,7 @@ export default function neoPiBridge(pi:any){
     bound=bindInstructions(profile,role,body+addition)
     sessionInstructions='[NEOPI_STUDIO]\n'+compiled.text+'\n'+instruction(lead?current:contract(e.prompt),lead,false)
     if(lead&&delegate)sessionInstructions+='\nFor Swarm, agent_catalog recommend_batch performs search and detail together. Use a single batch with limit 2 and requiredTools (neopi_read for file work, requiredAnyTools [["neopi_ls","neopi_find"]] for discovery). For each independent check choose a different qualified route when possible. Pass only relative file names. Use team_execute once with concise nonduplicated prompts. End the turn while workers run. After all automatic results, inspect task_graph receipts once, team_review each verified child AND the root objective (id=objective, criterion completion, result decision) using observed proofs, then team_finish with the complete answer. Independently resolve minor mistakes in worker drafts before review. Verify the corrected artifact yourself against the actual user requirements, including any explicitly allowed fallback. Cite your checks, distinguish reasoning from execution and never claim an unperformed test.'
+    if(executionTools.length)sessionInstructions+='\nUse neopi_exec only for authorized checks. For js-test pass path (source) and testPath (test with synchronous test() returning true). QuickJS has no Node APIs. Reuse verified results for unchanged inputs.'
     if(persistentCaps.some((k:string)=>k==='workspace.write'||k==='workspace.edit'))sessionInstructions+='\nOnly for assigned code changes use the managed neopi_write for new sources and neopi_read then neopi_edit for an existing source. No direct filesystem writes. Report the verified path and digest. Never change files on a review-only task.'
     return {systemPrompt:e.systemPrompt+'\n'+sessionInstructions}
   })

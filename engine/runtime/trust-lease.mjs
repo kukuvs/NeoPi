@@ -8,10 +8,10 @@ const MODES = new Set(['safe', 'balanced', 'autonomous', 'custom'])
 const RISK = Object.freeze({
   neopi_read: 0, neopi_grep: 0, neopi_find: 0, neopi_ls: 0,
   neopi_code_search: 0, neopi_git_read: 0, neopi_role_memory: 0, neopi_usage: 0, ctx_search: 0,
-  ctx_execute: 1, neopi_write: 2, neopi_edit: 2,
+  ctx_execute: 1, neopi_write: 2, neopi_edit: 2, neopi_exec: 2,
   'connector.inspect': 0, 'connector.execute': 3,
 })
-const FILE_OPS = new Set(['neopi_read', 'neopi_grep', 'neopi_find', 'neopi_ls', 'neopi_code_search', 'neopi_write', 'neopi_edit', 'ctx_execute'])
+const FILE_OPS = new Set(['neopi_read', 'neopi_grep', 'neopi_find', 'neopi_ls', 'neopi_code_search', 'neopi_write', 'neopi_edit', 'neopi_exec', 'ctx_execute'])
 const MAX_TTL = 24 * 60 * 60 * 1000
 const sha = value => createHash('sha256').update(value).digest('hex')
 const validId = value => typeof value === 'string' && ID.test(value)
@@ -68,7 +68,7 @@ function locked(profile, fn) {
   finally { try { fs.unlinkSync(owner) } catch (e) { if (e.code !== 'ENOENT') throw e }; fs.rmdirSync(lock) }
 }
 function policyHash(profile, role) {
-  const files = ['trust-policy.json', 'persistent-permissions.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`,
+  const files = ['trust-policy.json', 'persistent-permissions.json', 'execution-permissions.json', 'outbound-policy.json', 'connectors-policy.json', `instructions/${role}.md`,
     'assignments.json','prompt/policies.json','agents/legacy/permissions.json',
     `package-grants/${role}.json`,`package-settings/${role}.json`,
     `packages/${role}/agent.yaml`,`packages/${role}/INSTRUCTIONS.md`]
@@ -198,7 +198,7 @@ export function checkLease(profile, lease, { operation, target, environment = 'w
       const risk = operation === 'connector.execute' && r.counts.connectors >= 7 ? 4
         : mutation && r.counts.writes >= 32 ? 3 : base
       if (risk > base) return deny('cumulative-risk', risk)
-      if (mutation && r.mode === 'safe') return deny('mode-risk-limit', risk)
+      if ((mutation || operation === 'neopi_exec') && r.mode === 'safe') return deny('mode-risk-limit', risk)
       r.counts.total++
       if (mutation) { r.counts.writes++; const h = sha(path.resolve(r.scope, target)); if (!r.writtenTargets.includes(h) && r.writtenTargets.length < 1024) r.writtenTargets.push(h) }
       if (operation === 'connector.execute') r.counts.connectors++

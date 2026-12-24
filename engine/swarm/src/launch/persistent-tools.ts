@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { persistentAccess } from "../../../runtime/persistent.mjs";
+import { executionPresets } from "../../../runtime/execution.mjs";
 
 const names: Record<string, string> = {
   read: "neopi_read", grep: "neopi_grep", find: "neopi_find", ls: "neopi_ls",
@@ -13,8 +14,10 @@ export function persistentWorkerTools(role: string | undefined, cwd: string, cac
   if (process.env.NEOPI_ONCE_TOKEN || process.env.NEOPI_READER_FILE || !role || !profile || !workspace || resolve(cwd) !== resolve(workspace) ||
       resolve(work) !== resolve(workspace)) return [];
   const access = cached === undefined ? persistentAccess(profile, workspace, role) : cached;
-  return (access?.tools ?? []).flatMap((tool: string) => {
+  const tools = (access?.tools ?? []).flatMap((tool: string) => {
     const name = names[tool];
     return name && !(role === "reader" && (tool === "write" || tool === "edit")) ? [name] : [];
   });
+  if (access && executionPresets(profile, workspace, role).length) tools.push("neopi_exec");
+  return tools;
 }
