@@ -94,16 +94,18 @@ export function renderPackages(profile,output,config,defaults,grants){
   rows.push(row)
   if(!['READY','DEGRADED'].includes(resolved.status)){assert(!isService,'Unavailable service package');continue}
   const [provider,modelId]=model.split('/')
-  const authorized=text=>isOutboundAllowed({},{profile,role:id,instructions:text,provider,model:modelId}).ok
+  const consent=text=>isOutboundAllowed({},{profile,role:id,instructions:text,provider,model:modelId})
   if(isService){
-   if(!authorized(resolveOutboundInstructions(profile,id)))row.status='PENDING_APPROVAL'
+   row.outboundConsent=consent(resolveOutboundInstructions(profile,id))
+   if(!row.outboundConsent.ok)row.status='PENDING_APPROVAL'
    continue
   }
   const scope=ops.tools.length?'Use only individually approved connector operations. No broader commands or destinations.':'No network access, unlisted tools or direct writes.'
   const body=[p.instructions.trim(),...(ctx&&id==='mini-analyst'?['Context Mode is limited to analysis of explicitly assigned local files in the work folder.']:[]),scope].join('\n')
   const personal=profileInstructions(profile,id,true).trim()
   const text=(p.origin==='studio'?p.instructions:body)+(personal?'\n[Personal instructions within role policy]\n'+personal:'')
-  if(!authorized(bindInstructions(profile,id,text)))row.status='PENDING_APPROVAL'
+  row.outboundConsent=consent(bindInstructions(profile,id,text))
+  if(!row.outboundConsent.ok)row.status='PENDING_APPROVAL'
   const purpose=p.description, actual=row.tools.length?row.tools:['none']
   const definition=['---','name: '+id,'description: '+JSON.stringify(purpose),'model: '+model,'thinking: '+thinking,
    'allowed-models: '+model,'allow-model-override: false','tools: '+actual.join(', '),

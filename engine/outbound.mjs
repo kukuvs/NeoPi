@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { profileInstructions } from './profile.mjs'
 import { instructions } from './runtime/studio.mjs'
 import {effectivePackage,resourceDigest} from './runtime/packages.mjs'
+import {trustStatus} from './runtime/trust-profile.mjs'
 
 import {memoryEditorPrompt} from './runtime/memory-prompt.mjs'
 export const coordinatorInstructions=readFileSync(new URL('./agents/coordinator/INSTRUCTIONS.md',import.meta.url),'utf8').trim()
@@ -91,13 +92,38 @@ export function isOutboundAllowed(payload, { profile, role, instructions, provid
   if (!scan.ok) return scan
   if (!profile || !role || !instructions || !provider || !model) return { ok:false, reason:'no_consent' }
   const path = join(profile, 'outbound-policy.json')
-  if (!existsSync(path)) return { ok:false, reason:'no_consent' }
   try {
-    const policy = JSON.parse(readFileSync(path, 'utf8'))
+    const policy = existsSync(path)?JSON.parse(readFileSync(path, 'utf8')):null
     const entry = policy?.roles?.[role]
-    if (policy.schema !== 1 || !entry?.allow || entry.instructionHash !== instructionHash(instructions) || entry.provider !== provider || entry.model !== model) return { ok:false, reason:'no_consent' }
-    return { ok:true }
+    if(policy?.denied?.[role]?.includes(provider+'/'+model))return {ok:false,reason:'consent_revoked'}
+    if (policy?.schema === 1 && entry?.allow && entry.instructionHash === instructionHash(instructions) && entry.provider === provider && entry.model === model) return { ok:true }
+    const trust=trustStatus(profile,role,provider,model)
+    if(!trust.allowed)return {ok:false,reason:'no_consent'}
+    const d=trust.descriptor
+    // Reconstruct the same instruction contract used by package-runtime. A
+    // caller cannot use a valid role grant with unrelated instruction text.
+    let expected
+    if(role==='memory-editor')expected=memoryEditorPrompt
+    else if(role==='coordinator')expected=bindInstructions(profile,role,d.pkg.instructions.trim()+(d.personal?'\n[Personal instructions within role policy]\n'+d.personal:''))
+    else {
+      const ctx=d.capabilities.includes('context.search')||d.scope.contextMode
+      const scope=d.operations.length?'Use only individually approved connector operations. No broader commands or destinations.':'No network access, unlisted tools or direct writes.'
+      const body=[d.pkg.instructions.trim(),...(ctx&&role==='mini-analyst'?['Context Mode is limited to analysis of explicitly assigned local files in the work folder.']:[]),scope].join('\n')
+      expected=bindInstructions(profile,role,body+(d.personal?'\n[Personal instructions within role policy]\n'+d.personal:''))
+    }
+    const normalize=s=>String(s).replaceAll('\r\n','\n').split('\n').map(x=>x.trimEnd()).filter(x=>x.trim()).join('\n').trim()
+    if(normalize(instructions)!==normalize(expected))return {ok:false,reason:'no_consent'}
+    if(!trust.contract.categories.includes('tool_data')&&hasToolData(payload))return {ok:false,reason:'data_boundary'}
+    return {ok:true}
   } catch { return { ok:false, reason:'invalid_policy' } }
+}
+
+function hasToolData(payload){
+  if(!payload||typeof payload!=='object')return false
+  for(const key of ['toolResults','tool_results','tool_result','toolResult'])if(Object.hasOwn(payload,key))return true
+  for(const key of ['messages','input'])if(Array.isArray(payload[key])&&payload[key].some(x=>
+    ['tool','function'].includes(x?.role)||['function_call_output','tool_result','computer_call_output'].includes(x?.type)))return true
+  return false
 }
 
 export function assertOutboundAllowed(payload, options) {

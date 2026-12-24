@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { instructionHash, isOutboundAllowed, resolveOutboundInstructions } from '../outbound.mjs';
+import {readTrust,trustStatus} from './trust-profile.mjs';
 
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return undefined; } };
 
@@ -31,12 +32,14 @@ export function readiness(profile, { model, pins, role = 'coordinator', workerSt
   if (pins) {
     const workers=Object.entries(pins).map(([name,pin])=>{
       const [provider,model]=pin.model.split('/')
-      const entry=policy?.roles?.[name]
-      let reason='missing'
-      if(entry?.allow)try{
-        reason=entry.provider!==provider?'provider':entry.model!==model?'model':
-          entry.instructionHash!==instructionHash(resolveOutboundInstructions(profile,name))?'instructions':'bound'
-      }catch{reason='instructions_unavailable'}
+      let reason='instructions_unavailable'
+      try{
+        const instructions=resolveOutboundInstructions(profile,name)
+        const result=isOutboundAllowed({},{profile,role:name,instructions,provider,model})
+        const entry=policy?.roles?.[name]
+        reason=result.ok?'bound':!entry?.allow?'missing':entry.provider!==provider?'provider':
+          entry.model!==model?'model':entry.instructionHash!==instructionHash(instructions)?'instructions':'unavailable'
+      }catch{/* Missing instructions are not consent. */}
       return {role:name,provider,model,consent:reason}
     })
     const authorized=workers.filter(x=>x.consent==='bound').length
@@ -72,6 +75,12 @@ export function readiness(profile, { model, pins, role = 'coordinator', workerSt
     builtIn('neopi-utilities', 'runtime tool metadata; caller-supplied capability intersection', 'Preflight cannot verify target reachability or external access.'),
     builtIn('selective-context', 'explicitly bound workspace.read and Context Mode search', 'Loaded only when a role contract includes the extension; original extension packages remain inactive.'),
   ];
+  let trust={mode:'safe',configured:false}
+  try{
+    const policy=readTrust(profile)
+    const valid=policy.roles.filter(r=>{const [provider,...rest]=r.model.split('/');return trustStatus(profile,r.id,provider,rest.join('/')).allowed}).length
+    trust={mode:policy.mode,configured:policy.configured,approved:policy.roles.length,valid}
+  }catch{trust={mode:'unknown',configured:false,state:'invalid'}}
   return {
     state: auth.state==='missing'||auth.state==='expired'||!consent.allowed?'attention':'local_checks_passed',
     liveModel:'unverified', modelSource:model?'session':configured?'settings':'fallback',
@@ -80,6 +89,7 @@ export function readiness(profile, { model, pins, role = 'coordinator', workerSt
     migrationHint:'Existing 2.3 definitions are preserved separately. Inspect pi adopt <role> to import text without permissions.',
     selected: { role, provider, model: modelId },
     consent,
+    trust,
     workers: workerStatus,
     extensions,
     guidance: [...(workerStatus.total && !workerStatus.authorized ? ['No worker has outbound consent. Use /permissions <role> or confirm a role when starting a team.'] : []), auth.guidance, consent.allowed ? 'Outbound consent matches the current role, provider and model.' : 'Use /permissions in Pi to review and grant exact local consent.'],

@@ -3,7 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import assert from 'node:assert/strict'
 import {engineModule} from './neopi.mjs'
-const {instructionHash,outboundPlanHash,resolveOutboundInstructions}=await engineModule('outbound.mjs')
+const {instructionHash,outboundPlanHash,resolveOutboundInstructions,isOutboundAllowed}=await engineModule('outbound.mjs')
 
 const args=process.argv.slice(2),[action]=args
 const pairs=[]
@@ -30,7 +30,7 @@ function readPolicy(){if(!fs.existsSync(policyFile))return {schema:1,roles:{}};a
 function planHash(op){return outboundPlanHash({action:op,role,provider,model,instructionHash:binding})}
 if(action==='status'){
   const entry=readPolicy().roles[role]
-  const allowed=!!entry?.allow&&entry.instructionHash===binding&&entry.provider===provider&&entry.model===model
+  const allowed=isOutboundAllowed({},{profile,role,provider,model,instructions}).ok
   console.log(JSON.stringify({role,provider,model,allowed,instructionsMatch:entry?.instructionHash===binding}))
 } else if(action==='plan'){
   console.log(JSON.stringify({role,provider,model,allowPlan:planHash('allow'),revokePlan:planHash('revoke')}))
@@ -38,9 +38,17 @@ if(action==='status'){
   assert(options.plan===planHash(action),'Plan mismatch; create a fresh plan for the current role instructions and model')
   const policy=readPolicy()
   const roles={...policy.roles}
-  if(action==='allow')roles[role]={allow:true,instructionHash:binding,provider,model}
-  else if(roles[role]?.provider===provider&&roles[role]?.model===model)delete roles[role]
-  const result=JSON.stringify({schema:1,roles},null,2)+'\n'
+  const denied={...(policy.denied??{})},identity=provider+'/'+model
+  const blocked=new Set(denied[role]??[])
+  if(action==='allow'){
+    roles[role]={allow:true,instructionHash:binding,provider,model}
+    blocked.delete(identity)
+  } else {
+    if(roles[role]?.provider===provider&&roles[role]?.model===model)delete roles[role]
+    blocked.add(identity)
+  }
+  denied[role]=[...blocked].sort()
+  const result=JSON.stringify({schema:1,roles,denied},null,2)+'\n'
   const staged=path.join(profile,'.outbound-policy-'+process.pid+'.tmp')
   fs.writeFileSync(staged,result,{flag:'wx',mode:0o600})
   try { if(fs.existsSync(policyFile))fs.renameSync(staged,policyFile);else fs.linkSync(staged,policyFile) }

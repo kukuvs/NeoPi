@@ -44,6 +44,7 @@ function writeConsent(role: string, provider: string, model: string, binding: st
   } catch (e: any) { if (e.code !== "ENOENT") throw Error("The local consent policy is unreadable."); }
   if (doc.schema !== 1 || !doc.roles || typeof doc.roles !== "object" || Array.isArray(doc.roles)) throw Error("The local consent policy has an unsupported format.");
   doc.roles[role] = { ...(doc.roles[role] ?? {}), allow: true, instructionHash: binding, provider, model };
+  if(Array.isArray(doc.denied?.[role]))doc.denied[role]=doc.denied[role].filter((x:string)=>x!==provider+'/'+model)
   const stage = join(root, `.outbound-policy-${randomUUID()}.tmp`);
   try { fs.writeFileSync(stage, JSON.stringify(doc, null, 2) + "\n", { flag: "wx", mode: 0o600 }); fs.renameSync(stage, file); }
   catch (e) { try { fs.rmSync(stage, { force: true }); } catch {} throw e; }

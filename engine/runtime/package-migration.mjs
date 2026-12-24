@@ -12,7 +12,7 @@ const atomic=(file,text)=>{fs.mkdirSync(path.dirname(file),{recursive:true});if(
 
 const requests={'workspace.read':'read','workspace.write':'write','workspace.edit':'edit','workspace.list':'ls','workspace.find':'find','workspace.grep':'grep','context.search':'ctx_search','git.read':'git_read','code.search':'code_search','memory.role.read':'role_memory'}
 const deps=items=>({required:[],optional:[...new Set(items.filter(x=>x&&x!=='none'&&x!=='—'&&x!=='-'))]})
-export function projectedPackages(profile,rows=[]){
+export function projectedPackages(profile,rows=[],only){
  if(!path.isAbsolute(profile))throw Error('profile must be absolute')
  const file=path.join(profile,'agents','legacy','manifest.json')
  if(!fs.existsSync(file))return []
@@ -22,7 +22,7 @@ export function projectedPackages(profile,rows=[]){
  const pins=fs.existsSync(config)?JSON.parse(read(config)).roles??{}:{}
  const index=new Map(rows.map(row=>[row[0],row]))
  if(index.size!==rows.length)throw Error('Duplicate mapping')
- return manifest.roles.map(r=>{
+ return manifest.roles.filter(r=>!only||r.id===only).map(r=>{
   const previousId=r.id
   if(!/^legacy-[a-z][a-z0-9-]{0,39}$/.test(previousId)||r.file!=='agents/legacy/'+previousId+'.md')throw Error('Invalid migration identity')
   const raw=read(path.join(profile,r.file))
