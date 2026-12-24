@@ -90,6 +90,20 @@ jobs:
           Pop-Location
           "NEOPI_TEST_NODE_MODULES=$PWD\.qa\deps\node_modules" >> $env:GITHUB_ENV
           "npm_config_offline=true" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.stage == 'tests'
+        with:
+          python-version: '3.13'
+      - name: Stage Python in standard per-user location for isolated compilation
+        if: matrix.stage == 'tests'
+        run: |
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313'
+          if (Test-Path $target) { throw 'Unexpected Python installation' }
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          Copy-Item "$env:pythonLocation\python.exe","$env:pythonLocation\*.dll" -Destination $target
+          Copy-Item "$env:pythonLocation\Lib" -Destination $target -Recurse
+          & "$target\python.exe" -I -S -c "compile('pass', '<source>', 'exec')"
+          if ($LASTEXITCODE) { throw 'Python compile smoke failed' }
       - name: Node tests including Swarm
         if: matrix.stage == 'tests'
         run: |

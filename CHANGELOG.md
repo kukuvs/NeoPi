@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.3.0-rc.1
+## 3.3.0-rc.2
 
 - Opt in per directory and role to fixed Git status counts, isolated Python compilation and QuickJS tests. No arbitrary shell.
 - Reuse matching review evidence and handle unrelated graph revisions without accepting stale work.
