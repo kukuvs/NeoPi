@@ -196,4 +196,5 @@ if(action==='start'||action==='rpc'){
   process.exit(process.exitCode??0)
 }
 assert(['doctor','setup','context','memory'].includes(action),'setup | doctor | start | rpc | context on|off | memory on|off')
-console.log(json({trust:trustSummary(local),packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))
+const storage=action==='doctor'&&process.env.NEOPI_STORAGE_STATUS?JSON.parse(process.env.NEOPI_STORAGE_STATUS):undefined
+console.log(json({storage,trust:trustSummary(local),packages:rows.reduce((a,r)=>({...a,[r.status]:(a[r.status]??0)+1}),{}),readiness:readiness(local,{pins}),agent,work,piVersion:read(path('node_modules','@earendil-works','pi-coding-agent','package.json')).version,piUpdateNotifications:process.env.PI_SKIP_VERSION_CHECK!=='1',roles:catalog.map(x=>x.name),contextMode:config.contextMode,memoryAuto:config.memoryAuto===true,memoryConsent,memoryAutoActive:process.env.NEOPI_STUDIO_AUTO==='1',extensions}))

@@ -61,6 +61,65 @@ function relativeSafe(home,file){
   if(!FILES.has(rel.split(path.sep).join('/')))throw Error('transaction path is not allowed')
   return rel
 }
+const LATEST_BACKUP='.lifecycle/latest-backup.json'
+const backupId=/^\d+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+function backupTree(home,tx){
+  if(tx?.schema!==1||tx.state!=='committed'||!backupId.test(tx.id)||!Array.isArray(tx.items))throw Error('Invalid backup record')
+  const base=path.join(home,BACKUPS,tx.id),files=new Map(),dirs=new Set(['']),seen=new Set()
+  assertSafeDir(home,base)
+  for(const item of tx.items){
+    if(item?.kind!=='file'||typeof item.rel!=='string'||typeof item.exists!=='boolean')throw Error('Invalid backup item')
+    const rel=relativeSafe(home,path.join(home,item.rel)),key=rel.split(path.sep).join('/')
+    if(seen.has(key)||item.rel!==rel||item.backup!==path.posix.join(BACKUPS,tx.id,item.rel))throw Error('Invalid backup path')
+    seen.add(key)
+    if(!item.exists){if(item.hash!==null)throw Error('Invalid backup hash');continue}
+    if(!/^[a-f0-9]{64}$/.test(item.hash??''))throw Error('Invalid backup hash')
+    files.set(key,item.hash);let parent=path.posix.dirname(key)
+    while(parent!=='.'){dirs.add(parent);parent=path.posix.dirname(parent)}
+  }
+  const found=new Set()
+  function walk(rel){
+    const dir=path.join(base,rel),st=fs.lstatSync(dir)
+    if(!st.isDirectory()||st.isSymbolicLink())throw Error('Unsafe backup directory')
+    for(const name of fs.readdirSync(dir)){
+      const key=rel?rel+'/'+name:name,entry=path.join(base,key),s=fs.lstatSync(entry)
+      if(s.isSymbolicLink())throw Error('Unsafe backup link')
+      if(s.isDirectory()){if(!dirs.has(key))throw Error('Unexpected backup directory');walk(key)}
+      else {if(!s.isFile()||s.nlink!==1||!files.has(key)||digest(fs.readFileSync(entry))!==files.get(key))throw Error('Unexpected or changed backup file');found.add(key)}
+    }
+  }
+  walk('');if(found.size!==files.size)throw Error('Missing backup file')
+  return {base,files,dirs}
+}
+function retainCommittedBackup(home,tx){
+  // Cleanup is best effort and must never turn a committed operation into a rollback.
+  try{
+    if(fs.existsSync(path.join(home,JOURNAL)))return
+    backupTree(home,tx)
+    const sidecar=path.join(home,LATEST_BACKUP);assertSafeDir(home,path.dirname(sidecar))
+    let previous
+    try{
+      const st=fs.lstatSync(sidecar)
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)return
+      previous=JSON.parse(fs.readFileSync(sidecar,'utf8'))
+    }catch(e){if(e.code!=='ENOENT')return}
+    atomic(sidecar,json(tx))
+    if(!previous||previous.id===tx.id)return
+    const tree=backupTree(home,previous)
+    for(const [rel,hash] of tree.files){
+      const entry=path.join(tree.base,rel);assertSafeDir(home,path.dirname(entry));const st=fs.lstatSync(entry)
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||digest(fs.readFileSync(entry))!==hash)throw Error('Unsafe backup file')
+    }
+    for(const rel of tree.files.keys()){const entry=path.join(tree.base,rel);assertSafeDir(home,path.dirname(entry));fs.unlinkSync(entry)}
+    for(const rel of [...tree.dirs].sort((a,b)=>b.length-a.length)){const dir=path.join(tree.base,rel);assertSafeDir(home,dir);fs.rmdirSync(dir)}
+  }catch{}
+}
+function currentTransaction(home,id){
+  const file=path.join(home,JOURNAL),st=fs.lstatSync(file)
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Unsafe lifecycle journal')
+  const tx=JSON.parse(fs.readFileSync(file,'utf8'))
+  if(tx.schema!==1||tx.id!==id||tx.state!=='active')throw Error('Lifecycle transaction no longer active')
+}
 function restore(home,tx){
   for(const item of tx.items){const target=path.join(home,item.rel),saved=path.join(home,item.backup)
     let parent=home;for(const part of path.dirname(item.rel).split(path.sep).filter(Boolean)){parent=path.join(parent,part);if(fs.existsSync(parent)&&(!fs.lstatSync(parent).isDirectory()||fs.lstatSync(parent).isSymbolicLink()))throw Error('Unsafe restore parent')}
@@ -74,7 +133,7 @@ export function begin(home,files=[]){
       const item={kind:'file',rel,exists:fs.existsSync(target),backup:path.posix.join(BACKUPS,id,rel),hash:null};if(item.exists){const st=fs.lstatSync(target);if(st.nlink!==1)throw Error('Unexpected hard link');const dest=path.join(home,item.backup);fs.mkdirSync(path.dirname(dest),{recursive:true});assertSafeDir(home,path.dirname(dest));const bytes=fs.readFileSync(target);fs.writeFileSync(dest,bytes,{flag:'wx',mode:0o600,flush:true});item.hash=digest(bytes)}items.push(item)}
     tx={schema:1,id,state:'active',createdAt:new Date().toISOString(),items};atomic(journal,json(tx))
   });let done=false
-  return {commit(){if(done)return;critical(home,()=>{tx.state='committed';atomic(path.join(home,JOURNAL),json(tx));fs.unlinkSync(path.join(home,JOURNAL))});done=true},rollback(){if(done)return;critical(home,()=>{restore(home,tx);fs.unlinkSync(path.join(home,JOURNAL))});done=true}}
+  return {commit(){if(done)return;critical(home,()=>{currentTransaction(home,tx.id);const committed={...tx,state:'committed'};atomic(path.join(home,JOURNAL),json(committed));done=true;try{fs.unlinkSync(path.join(home,JOURNAL));retainCommittedBackup(home,committed)}catch{}})},rollback(){if(done)return;critical(home,()=>{currentTransaction(home,tx.id);restore(home,tx);fs.unlinkSync(path.join(home,JOURNAL))});done=true}}
 }
 export function recover(home){
   home=safeHome(home);return critical(home,()=>recoverInside(home))
@@ -82,7 +141,7 @@ export function recover(home){
 function recoverInside(home){
   const file=path.join(home,JOURNAL);if(!fs.existsSync(file))return {recovered:false};const js=fs.lstatSync(file);if(!js.isFile()||js.isSymbolicLink()||js.nlink!==1)throw Error('Unsafe lifecycle journal')
   const tx=JSON.parse(fs.readFileSync(file,'utf8'));if(tx.schema!==1||!['active','committed'].includes(tx.state)||!Array.isArray(tx.items)||!/^\d+-[0-9a-f-]{36}$/.test(tx.id))throw Error('Invalid lifecycle journal')
-  if(tx.state==='committed'){fs.unlinkSync(file);return {recovered:false,committed:true,id:tx.id,backup:path.join(home,BACKUPS,tx.id)}}
+  if(tx.state==='committed'){fs.unlinkSync(file);retainCommittedBackup(home,tx);return {recovered:false,committed:true,id:tx.id,backup:path.join(home,BACKUPS,tx.id)}}
   const seen=new Set();for(const item of tx.items){if(item.kind!=='file'||typeof item.rel!=='string'||typeof item.exists!=='boolean')throw Error('Journal path is not allowed');relativeSafe(home,path.join(home,item.rel));if(seen.has(item.rel)||item.backup!==path.posix.join(BACKUPS,tx.id,item.rel))throw Error('Journal backup path is not allowed');seen.add(item.rel);if(item.exists){if(!/^[a-f0-9]{64}$/.test(item.hash??''))throw Error('Journal backup hash is invalid');const saved=path.join(home,item.backup);assertSafeDir(home,path.dirname(saved));if(!fs.existsSync(saved)||!fs.lstatSync(saved).isFile()||fs.lstatSync(saved).isSymbolicLink()||fs.lstatSync(saved).nlink!==1||digest(fs.readFileSync(saved))!==item.hash)throw Error('Journal backup is missing, changed or unsafe')}else if(item.hash!==null)throw Error('Unexpected backup hash')}
   restore(home,tx);fs.unlinkSync(file);return {recovered:true,id:tx.id,backup:path.join(home,BACKUPS,tx.id)}
 }
@@ -101,7 +160,7 @@ if(official){
     localPackage=fs.realpathSync.native(resolve(folder));cliArgs=['update']
   }else if(cmd==='--version')cliArgs=['version']
   else if(cmd==='login'&&!option)cliArgs.push('chatgpt')
-  else if(cmd&&!['start','status','version','agent','trust','pre-update','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
+  else if(cmd&&!['start','status','storage','cleanup','version','agent','trust','pre-update','update','rollback','doctor','admin','connectors','archive','onboard','login','context','memory','migrate','capabilities','smoke','rpc','path','original','permissions','mode','policy','prompt','extensions','adopt'].includes(cmd))cliArgs=['start','--',...cliArgs]
 }
 const [action='start',arg]=cliArgs
 const requested=process.env.NEOPI_HOME || (fs.existsSync(join(root,'active.json'))?root:join(homedir(),'.neopi'))
@@ -151,10 +210,17 @@ function verify(id){
   assert(fs.lstatSync(join(dir,'node_modules')).isDirectory(),'Missing dependencies')
   return dir
 }
+function diskStatus(){
+  const entries=fs.readdirSync(releases).filter(n=>/^[a-f0-9]{20}$/.test(n))
+  const {bavail,bsize}=fs.statfsSync(home)
+  const freeBytes=bavail*bsize
+  return {freeBytes,lowSpace:freeBytes<512*1024*1024,releaseCount:entries.length,
+    ...(entries.length>2?{guidance:'Run pi storage to inspect older releases.'}:{})}
+}
 function run(dir,command,where=profile,quiet=false){
   const args=command==='smoke'?['smoke.mjs']:command==='admin'?['admin.mjs',...cliArgs.slice(1)]:['neopi.mjs',command,...(['start','rpc','agent'].includes(command)?cliArgs.slice(1):arg?[arg]:[])]
   const result=spawnSync(process.execPath,args,{cwd:dir,stdio:quiet?['ignore','ignore','inherit']:'inherit',
-    env:{...process.env,NEOPI_PROFILE_DIR:where},windowsHide:true})
+    env:{...process.env,NEOPI_PROFILE_DIR:where,...(command==='doctor'?{NEOPI_STORAGE_STATUS:JSON.stringify(diskStatus())}:{})},windowsHide:true})
   if(result.error)throw result.error
   assert.equal(result.status,0,'NeoPi '+command+' failed')
 }
@@ -250,7 +316,7 @@ async function main(){
       const marker=read(installMarker)
       assert.deepEqual(marker,{product:'NeoPi',schema:1},'Invalid interrupted-install marker')
       for(const name of ['neopi.mjs','NeoPi.cmd'])if(fs.existsSync(join(home,name)))
-        assert.deepEqual(fs.readFileSync(join(home,name)),fs.readFileSync(join(root,name)),'Refusing to replace an unknown launcher')
+        assert(fs.readFileSync(join(home,name)).equals(fs.readFileSync(join(root,name))),'Refusing to replace an unknown launcher')
     }else{
       directory(home)
       atomic(installMarker,json({product:'NeoPi',schema:1}))
@@ -289,6 +355,17 @@ async function main(){
     let state=fs.existsSync(selection)?read(selection):null
     if(state)assert.equal(state.profileSchema,1,'Unsupported profile schema. Use a compatible installer.')
     if(action==='status')return show(state)
+    if(action==='storage'||action==='cleanup'){
+      assert(cliArgs.length===1||action==='cleanup'&&cliArgs.length===3&&arg==='--apply','pi storage | pi cleanup [--apply <confirmation>]')
+      verify(state.current)
+      const {storagePlan,cleanupStorage}=await import('./releases.mjs')
+      if(arg==='--apply')console.log(json(cleanupStorage(home,cliArgs[2])))
+      else {
+        const plan=storagePlan(home)
+        console.log(json({...plan,...diskStatus(),scope:'managed releases only',apply:plan.removable.length?'pi cleanup --apply '+plan.confirmation:null}))
+      }
+      return
+    }
     if(['mode','prompt','policy','extensions','adopt','original','path','permissions'].includes(action)){
       const dir=verify(state.current)
       const management=join(dir,'runtime','management.mjs')
@@ -346,7 +423,7 @@ async function main(){
     if(action==='update')assert(!arg||['--github','--check'].includes(arg),'update [--github|--check]')
     if(action==='pre-update'){
       assert(!arg||arg==='--check','pre-update [--check]')
-      console.warn('NeoPi prerelease channel: unstable builds. Back up your profile before installing.')
+      console.warn('NeoPi prerelease channel: unstable builds. Keep a separate backup of your personal data.')
     }
     if(auto||action==='pre-update'||action==='update'&&arg){
       const {latest,latestPrerelease,unpack}=await import('./releases.mjs')
@@ -394,6 +471,17 @@ async function main(){
       }catch(e){
         tx.rollback()
         throw e
+      }
+      // Only prune after activation commits, while holding the lifecycle lock.
+      if(action!=='rollback'){
+        try{
+          if(diskStatus().releaseCount>2){
+            const {storagePlan,cleanupStorage}=await import('./releases.mjs')
+            const plan=storagePlan(home)
+            if(plan.removable.length)cleanupStorage(home,plan.confirmation)
+            if(diskStatus().releaseCount>2)console.warn('Some older releases were preserved. Inspect pi storage.')
+          }
+        }catch{console.warn('Release cleanup deferred. Inspect pi storage.')}
       }
       if(!auto){
         show(state)

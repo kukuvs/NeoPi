@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {inflateRawSync,crc32} from 'node:zlib'
 import fs from 'node:fs'
-import {join,dirname} from 'node:path'
+import {join,dirname,resolve,isAbsolute} from 'node:path'
 
 const repo='kukuvs/NeoPi'
 const limit=32*1024*1024
@@ -105,4 +105,127 @@ export async function unpack(asset,folder,transport=fetch){
   }
   assert(pos===central,'Unexpected ZIP records')
   assert.equal(JSON.parse(fs.readFileSync(join(folder,'engine','package.json'))).version,asset.version,'Tag and package version differ')
+}
+
+// The installer owns only releases with a content-addressed checksums.json.
+// npm ci owns node_modules within such a release. Never follow links while
+// inspecting or removing either tree. The caller holds the installer lock.
+const releaseId=/^[a-f0-9]{64}$/
+const releaseName=/^[a-f0-9]{20}$/
+const digest=data=>createHash('sha256').update(data).digest('hex')
+const ordered=(a,b)=>a<b?-1:a>b?1:0
+function safeEntry(file,dir=false){
+  const stat=fs.lstatSync(file)
+  assert(!stat.isSymbolicLink()&&(dir?stat.isDirectory():stat.isFile()&&stat.nlink===1)
+    &&fs.realpathSync.native(file)===file,'Unsafe release entry')
+  return stat
+}
+function checkedFile(file){
+  safeEntry(file)
+  return fs.readFileSync(file)
+}
+function inspectRelease(dir,name){
+  safeEntry(dir,true)
+  const manifestBytes=checkedFile(join(dir,'checksums.json'))
+  const id=digest(manifestBytes)
+  assert.equal(id.slice(0,20),name,'Unrecognized release manifest')
+  const manifest=JSON.parse(manifestBytes.toString('utf8'))
+  assert(manifest&&typeof manifest==='object'&&!Array.isArray(manifest),'Invalid release manifest')
+  for(const required of ['package.json','package-lock.json','neopi.mjs'])
+    assert(Object.hasOwn(manifest,required),'Missing release payload')
+  const expectedDirs=new Set()
+  for(const [file,hash] of Object.entries(manifest)){
+    assert(/^(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(file)&&
+      file.split('/').every(p=>p!=='.'&&p!=='..'&&!p.endsWith('.')&&!/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(p))&&
+      /(\.(ts|mjs|json|cs|py)|^agents\/[a-z][a-z0-9-]{0,47}\/(?:agent\.yaml|INSTRUCTIONS\.md)|^swarm\/LICENSE)$/.test(file)&&
+      file!=='checksums.json'&&!file.startsWith('node_modules/')&&releaseId.test(hash),'Invalid release manifest entry')
+    const parts=file.split('/')
+    for(let i=1;i<parts.length;i++)expectedDirs.add(parts.slice(0,i).join('/'))
+  }
+  const files=[],dirs=[],seen=new Set(),snapshot=createHash('sha256')
+  let bytes=0
+  function walk(folder,prefix='',dependency=false){
+    for(const entry of fs.readdirSync(folder,{withFileTypes:true}).sort((a,b)=>ordered(a.name,b.name))){
+      const rel=prefix+entry.name, file=join(folder,entry.name)
+      const stat=fs.lstatSync(file)
+      assert(!stat.isSymbolicLink()&&fs.realpathSync.native(file)===file,'Unsafe release entry')
+      if(stat.isDirectory()){
+        const dep=dependency||rel==='node_modules'
+        assert(dep||expectedDirs.has(rel),'Unmanaged release directory')
+        dirs.push(file)
+        snapshot.update(JSON.stringify(['dir',rel])+'\n')
+        walk(file,rel+'/',dep)
+      }else{
+        assert(stat.isFile()&&stat.nlink===1,'Unsafe release file')
+        const hash=dependency?null:digest(fs.readFileSync(file))
+        if(!dependency&&rel!=='checksums.json'){
+          assert(Object.hasOwn(manifest,rel)&&manifest[rel]===hash,'Modified or unmanaged release file')
+          seen.add(rel)
+        }
+        files.push(file)
+        bytes+=stat.size
+        snapshot.update(JSON.stringify(['file',rel,stat.size,dependency?stat.mtimeMs:hash])+'\n')
+      }
+    }
+  }
+  walk(dir)
+  assert.equal(seen.size,Object.keys(manifest).length,'Missing release files')
+  safeEntry(join(dir,'node_modules'),true)
+  return {id,bytes,signature:snapshot.digest('hex'),files,dirs}
+}
+function inspectStorage(home){
+  assert(typeof home==='string'&&isAbsolute(home)&&resolve(home)===home,'Absolute installation folder required')
+  safeEntry(home,true)
+  const activeBytes=checkedFile(join(home,'active.json'))
+  const state=JSON.parse(activeBytes.toString('utf8'))
+  assert.equal(state.profileSchema,1,'Unsupported installation')
+  assert(releaseId.test(state.current)&&(state.previous===null||releaseId.test(state.previous)),'Invalid release selection')
+  const root=join(home,'releases')
+  safeEntry(root,true)
+  // A broken selection must never make another release eligible for removal.
+  for(const id of [state.current,state.previous].filter(Boolean)){
+    const dir=join(root,id.slice(0,20))
+    safeEntry(dir,true)
+    assert.equal(digest(checkedFile(join(dir,'checksums.json'))),id,'Invalid selected release')
+  }
+  const removable=[],skipped=[],details=new Map(),signatures=[]
+  let totalBytes=0
+  for(const name of fs.readdirSync(root).sort(ordered)){
+    if(!releaseName.test(name)){skipped.push({name,reason:'Unmanaged entry'});continue}
+    try{
+      const info=inspectRelease(join(root,name),name)
+      totalBytes+=info.bytes
+      signatures.push([name,info.signature])
+      if(info.id===state.current||info.id===state.previous){
+        skipped.push({name,reason:info.id===state.current?'Current release':'Previous release'})
+      }else{
+        removable.push({name,bytes:info.bytes})
+        details.set(name,{signature:info.signature})
+      }
+    }catch{
+      skipped.push({name,reason:'Modified or unsafe release'})
+    }
+  }
+  const bytes=removable.reduce((sum,item)=>sum+item.bytes,0)
+  const plan={current:state.current,previous:state.previous,removable,skipped,bytes,totalBytes}
+  const confirmation=digest(JSON.stringify([home,digest(activeBytes),plan,signatures]))
+  return {plan:{...plan,confirmation},details}
+}
+export function storagePlan(home){return inspectStorage(home).plan}
+export function cleanupStorage(home,confirmation){
+  const {plan,details}=inspectStorage(home)
+  assert(typeof confirmation==='string'&&confirmation===plan.confirmation,'Storage confirmation does not match the current plan')
+  const removed=[]
+  for(const item of plan.removable){
+    const dir=join(home,'releases',item.name)
+    const info=inspectRelease(dir,item.name)
+    assert.equal(info.signature,details.get(item.name).signature,'Release changed during cleanup')
+    // Delete only the files enumerated and verified above. An unexpected new
+    // entry prevents rmdir and is never recursively removed.
+    for(const file of info.files){safeEntry(file);fs.unlinkSync(file)}
+    for(const folder of info.dirs.reverse()){safeEntry(folder,true);fs.rmdirSync(folder)}
+    safeEntry(dir,true);fs.rmdirSync(dir)
+    removed.push(item)
+  }
+  return {removed,bytes:removed.reduce((sum,item)=>sum+item.bytes,0)}
 }

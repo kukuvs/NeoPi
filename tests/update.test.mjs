@@ -108,6 +108,8 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
     }finally{db.close()}
   }
   const records=[]
+  const privateFixture=join(profile,'private-fixture.txt')
+  const privateContents='Synthetic private profile data for retention test.\n'
   function personalize(label,thinking){
     fs.writeFileSync(reader,'Preserve references for '+label+'.\n')
     save(settings,{...json(settings),defaultThinkingLevel:thinking})
@@ -143,6 +145,7 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
   assert.equal(version(),initial)
   studio(store,{action:'create',name:'outline',purpose:'Create an outline',
     tasks:['Summarize'],criteria:['Give citations.']})
+  fs.writeFileSync(privateFixture,privateContents)
   personalize('first','low')
   run('install')
   check(initial,'first','low')
@@ -162,8 +165,27 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
     if(pkg.packages)pkg.packages[''].version=pkg.version
     save(file,pkg)
   }
-  run('update')
+  // Exercise the official launcher dispatch and the explicit local package path.
+  const update=spawnSync(process.execPath,[join(home,'neopi.mjs'),'cli','pi','update','--local',repo],{
+    cwd:repo,env,encoding:'utf8',windowsHide:true,timeout:120000
+  })
+  if(update.error)throw update.error
+  assert.equal(update.status,0,'pi update --local failed\n'+update.stdout+update.stderr)
   check(next,'first','low')
+  assert.equal(read(privateFixture),privateContents)
+  // Lifecycle backups cover bootstrap files only. Profile data stays in place.
+  const backups=join(home,'.lifecycle','backups')
+  const permitted=new Set(['active.json','neopi.mjs','NeoPi.cmd','migration.mjs','compatibility.mjs',
+    'privacy.mjs','onboard.mjs','releases.mjs','bin/pi.cmd','bin/neopi.cmd'])
+  function checkBackupFiles(dir,prefix=''){
+    for(const name of fs.readdirSync(dir)){
+      const file=join(dir,name), rel=prefix?prefix+'/'+name:name, st=fs.lstatSync(file)
+      assert.equal(st.isSymbolicLink(),false)
+      if(st.isDirectory())checkBackupFiles(file,rel)
+      else assert.ok(permitted.has(rel),'Unexpected lifecycle backup: '+rel)
+    }
+  }
+  for(const id of fs.readdirSync(backups))checkBackupFiles(join(backups,id))
   run('smoke')
   personalize('second','high')
   check(next,'second','high')
@@ -171,7 +193,43 @@ test('install, reinstall, update and rollback preserve the latest profile', {tim
   fs.writeFileSync(runningLock,JSON.stringify({pid:process.pid,action:'start'})+'\n',{flag:'wx'})
   try{runRejected('update',/busy/i)}finally{fs.unlinkSync(runningLock)}
   check(next,'second','high')
+  const firstRelease=json(join(home,'active.json')).previous.slice(0,20)
+  const secondRelease=json(join(home,'active.json')).current.slice(0,20)
+  const third=next.replace(/\d+$/,n=>String(Number(n)+1))
+  for(const name of ['package.json','package-lock.json']){
+    const file=join(repo,'engine',name), pkg=json(file)
+    pkg.version=third
+    if(pkg.packages)pkg.packages[''].version=third
+    save(file,pkg)
+  }
+  const updateThird=spawnSync(process.execPath,[join(home,'neopi.mjs'),'cli','pi','update','--local',repo],{
+    cwd:repo,env,encoding:'utf8',windowsHide:true,timeout:120000
+  })
+  if(updateThird.error)throw updateThird.error
+  assert.equal(updateThird.status,0,'Third update failed\n'+updateThird.stdout+updateThird.stderr)
+  check(third,'second','high')
+  const selection=json(join(home,'active.json'))
+  assert.equal(selection.previous.slice(0,20),secondRelease)
+  assert.equal(fs.existsSync(join(home,'releases',firstRelease)),false,'Old release was not pruned')
+  const releases=fs.readdirSync(join(home,'releases')).filter(name=>/^[a-f0-9]{20}$/.test(name))
+  assert.deepEqual(releases.sort(),[selection.current.slice(0,20),secondRelease].sort())
+  function official(args){
+    const child=spawnSync(process.execPath,[join(home,'neopi.mjs'),'cli','pi',...args],{
+      cwd:repo,env,encoding:'utf8',windowsHide:true,timeout:120000
+    })
+    if(child.error)throw child.error
+    assert.equal(child.status,0,'pi '+args[0]+' failed\n'+child.stdout+child.stderr)
+    return child.stdout
+  }
+  const storage=JSON.parse(official(['storage']))
+  assert.equal(storage.current,selection.current)
+  assert.equal(storage.previous,selection.previous)
+  assert.equal(storage.bytes,0)
+  const preview=JSON.parse(official(['cleanup']))
+  assert.equal(preview.confirmation,storage.confirmation)
+  assert.deepEqual(JSON.parse(official(['cleanup','--apply',preview.confirmation])).removed,[])
   run('rollback')
-  check(initial,'second','high')
+  check(next,'second','high')
+  assert.equal(read(privateFixture),privateContents)
   run('smoke')
 })

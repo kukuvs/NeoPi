@@ -54,3 +54,13 @@ Review `pi trust plan balanced reader,writer` or use `verified` instead of the l
 Safe excludes writers and connectors from group plans. Balanced permits previously approved writes to assigned paths. Autonomous and custom accept previously approved connector operations. Only autonomous enables automatic creation of new user- text drafts. Drafts receive no runtime grants. No mode grants arbitrary shell access.
 
 Use `pi trust leases` and `pi trust stop <id>` to block the next operation of an active worker. Completed actions are preserved. Inside Pi see `/trust`, `/trust history` and `/trust explain`. Swarm can use approved alternative roles. Bounded capacity retries require proof that the worker never started.
+
+## Disk space and rollback from 3.3 RC7
+
+After a successful update NeoPi keeps the current engine and one version for `pi rollback`. Cleanup runs after activation commits. The whole `node_modules` folder inside an engine is npm-managed. Keep personal files in the profile or project. Unrecognized directories, modified sources and linked trees are skipped.
+
+- `pi doctor` reports release count and free space, with a warning below 512 MiB.
+- `pi storage` reports verified engine bytes and a cleanup plan. Profile data and external backups are excluded.
+- `pi cleanup` previews removal. Close your Pi session, review the list and use the printed `pi cleanup --apply <confirmation>`. A changed plan needs a new confirmation.
+
+After upgrading from an older installer, run `pi storage` and use `pi cleanup` if needed. Future updates rotate engines automatically. Schema 1 updates do not duplicate the profile. The installer tracks the last recognized backup of its bootstrap and selection files. Personal backups, untracked legacy folders and session history remain under owner control.

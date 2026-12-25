@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0-rc.7
+
+- Keep the current engine and one rollback version after a successful update. Preserve unknown or modified releases.
+- Add local storage inspection, confirmed cleanup and free-space diagnostics. Retain only the latest recognized completed bootstrap backup.
+
 ## 3.3.0-rc.6
 
 - Wait for scheduled graph workers in print mode even before their first active slot appears. Do not report the scheduling acknowledgement as the task result.
